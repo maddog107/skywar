@@ -54,6 +54,13 @@ Still to do before merging:
 
 ## 3. Bigger ideas (not started)
 - Per-panel wing flight model (lift per wing section: realistic stalls, spins, asymmetric damage).
+- **Missile camera (K)** (asked for 2026-11-29, "later, not now"). Today K only watches the newest missile
+  (src/game.js `missilecam` case and the `mode === 'missile'` camera); the stick still flies the unseen jet and the HUD
+  is hidden, so the owner thought they were steering the missile. Two additions:
+  1. A man-in-the-loop guided weapon steered through its own camera (like the real AGM-130 / GBU-15): stick moves the
+     seeker aim point, a TV/IR-style overlay, limited turn rate and range, works with the strikes camera too.
+  2. While any missile camera is on, an autopilot holds the jet's attitude/altitude (or levels it) so watching a
+     missile can't fly you into the ground; show a small "AUTOPILOT HOLD" note.
 
 ## How to check a change (from CLAUDE.md and this session)
 - `node --check` every src file, `node --test tests/`, the game starts with no console errors
