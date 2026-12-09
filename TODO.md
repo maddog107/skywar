@@ -12,6 +12,20 @@ Live at https://maddog107.com/skywar/ (deploy: `tools/deploy.sh main`; target in
 - Physical sky, sunlight and haze (src/atmosphere.js, docs/ATMOSPHERE.md).
 - Redone town buildings: procedural facades, roofs, lots, night lighting (src/facades.js, src/towns.js).
 
+## 0. In progress since 2026-12-09 (the owner: "continue now, do everything")
+Four agents, each in its own worktree under `.claude/worktrees/` on its own branch from main (d60a825); the lead merges
+each with `git merge --no-ff` into `skywar-2`, checks, pushes, fast-forwards main, deploys. If a session died mid-way:
+`git worktree list` and `git log main..<branch>` show what each got done; unmerged branches are still worth merging.
+- **Clouds**: section 1 below (merges `clouds-wip`, verifies, fixes).
+- **Multiplayer gaps**: section 2's multiplayer line (X-100 out of rooms, no career XP for shooting down humans,
+  bridges and airbase buildings destructible and synced, partial damage for late joiners, ejecting); protocol 3.
+- **Bomb sight and missile camera**: section 2's CCIP line and section 3's missile-camera item.
+- **Aircraft looks** (asked for 2026-12-09): "depending on the angle, some of them are see through" (audit every
+  aircraft for holes / culled faces / wrongly transparent parts) and "make the flash of the muzzle of the guns on the
+  plane more realistic".
+Queued after those (not started): the flight model (section 3), dusk/dawn + fireball polish, towns polish (section 2).
+Offered to the owner, not asked for: a bot "player" that joins a multiplayer room flown by the game's AI.
+
 ## 1. Finish the clouds (next up)
 Unmerged work on the local branch **`clouds-wip`** (3bc7213; also checked out in the worktree
 `.claude/worktrees/agent-a193892ecb34891c4`). Branched from 367a0ea, so it lacks the towns and multiplayer merges:
