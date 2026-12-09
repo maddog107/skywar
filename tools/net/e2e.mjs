@@ -270,8 +270,11 @@ async function partP3(A, B, fa) {
     await A.ev(() => { const g = window.skywar.game; window.__fire = false; window.__stopBelow = null; window.__chase = null; g.player.spawnAir(new (g.player.pos.constructor)(0, 3500, 3000), 0, 0.6); });
     const before = await view(B);
     // J, J: the game's own key for it
-    await B.page.keyboard.press('KeyJ'); await sleep(150); await B.page.keyboard.press('KeyJ');
-    const out = await until('B ejects', () => B.ev(() => { const g = window.skywar.game; return g.state === 'dead' && g.lastDeath === 'ejected' ? { onFoot: !!g.pilotMode, seats: g.wreckage.seats.length } : null; }), 5000);
+    // (the second press must come within 0.6 s of game time: on a loaded machine two presses sent from here can be
+    // further apart than that, so press until it has happened)
+    const isOut = () => B.ev(() => { const g = window.skywar.game; return g.state === 'dead' && g.lastDeath === 'ejected' ? { onFoot: !!g.pilotMode, seats: g.wreckage.seats.length } : null; });
+    for (let i = 0; i < 5 && !(await isOut()); i++) { await B.page.keyboard.press('KeyJ'); await sleep(120); await B.page.keyboard.press('KeyJ'); await sleep(700); }
+    const out = await until('B ejects', isOut, 5000);
     check(!!hurt && !!out && !out.onFoot, 'A hurts B, B ejects with J J: out of the jet, no walking about', out ? JSON.stringify(out) : '');
     const seen = await until('A sees the seat and the parachute', () => A.ev(() => {
         const g = window.skywar.game, peer = [...g.mp.peers.values()][0], wreck = peer && peer.ents.get(4095), s = g.wreckage.seats.find(x => x.owner && x.owner.puppet);
