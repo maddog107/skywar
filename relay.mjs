@@ -29,8 +29,9 @@ import { pathToFileURL } from 'node:url';
 import { chmodSync, unlinkSync } from 'node:fs';
 
 // the protocol version (src/netproto.js PROTOCOL must match: tests/relay.test.mjs checks it); a client with another
-// one is refused with a message telling the player to reload (2: bombs, rockets and town buildings for everyone)
-export const PROTOCOL = 2;
+// one is refused with a message telling the player to reload (2: bombs, rockets and town buildings for everyone; 3:
+// bridges and airbase buildings, damage for newcomers, ejecting)
+export const PROTOCOL = 3;
 
 export const DEFAULTS = {
     maxMsg: 2048,        // bytes in one client message (a frame, or a fragmented message in all)
@@ -53,7 +54,7 @@ export const DEFAULTS = {
 
 // the events a client may send (src/multiplayer.js, netordnance.js, networld.js): the relay passes them on without
 // reading them; at most MAX_EVENT long, the name included (a rocket pod's salvo, a list of buildings: src/netproto.js)
-export const EVENTS = new Set(['hit', 'die', 'boom', 'part', 'ml', 'mx', 'fl', 'st', 'ai', 'gone', 'away', 'ord', 'blast', 'bld', 'eject', 'sync']);
+export const EVENTS = new Set(['hit', 'die', 'boom', 'part', 'ml', 'mx', 'fl', 'st', 'ai', 'gone', 'away', 'ord', 'blast', 'bld', 'brg', 'eject', 'sync']);
 export const MAX_EVENT = 64;
 const TIMES = new Set(['dawn', 'day', 'dusk', 'night']);
 const WEATHERS = new Set(['clear', 'cloudy', 'grey', 'rain', 'storm', 'fog', 'overcast']);

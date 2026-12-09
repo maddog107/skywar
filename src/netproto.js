@@ -11,7 +11,8 @@
 // Everything a peer sends is checked again here on the way in (decodeEntity): a peer is not trusted either.
 // ═══════════════════════════════════════════════════════════════
 
-export const PROTOCOL = 2;          // relay.mjs PROTOCOL must be the same number (2: bombs, rockets, buildings)
+export const PROTOCOL = 3;          // relay.mjs PROTOCOL must be the same number (2: bombs, rockets, buildings; 3: bridges,
+                                    // airbase buildings, damage for newcomers, ejecting)
 export const SEND_HZ = 20;          // state snapshots a second
 export const INTERP_DELAY = 0.1;    // s: remote aircraft are drawn this far in the past, between two snapshots
 export const EXTRAP_MAX = 0.5;      // s: how long a remote aircraft coasts on its last velocity when snapshots stop
@@ -27,6 +28,16 @@ export const NMAX = 4096;
 export const eid = (cid, n) => cid * NMAX + n;
 export const eidOwner = (e) => Math.floor(e / NMAX);
 export const eidN = (e) => e % NMAX;
+// a pilot who ejected: his empty jet flies on (and goes in) under this number while his next jet takes number 0 (never
+// an AI aircraft's: the host numbers those 1 … WRECK_N - 1)
+export const WRECK_N = NMAX - 1;
+
+// Aircraft nobody may fly in a multiplayer room (the X-100 "Overkill": every stat maxed, deliberately unfair), and the
+// jet the hangar picks instead when one of them was selected. A peer that announces one anyway is not believed: its
+// hit claims are ignored (multiplayer.js onHit).
+export const MP_BANNED = { x100: 'f22' };
+export const mpBanned = (id) => typeof id === 'string' && Object.prototype.hasOwnProperty.call(MP_BANNED, id);
+export const mpAircraft = (id) => (mpBanned(id) ? MP_BANNED[id] : id);
 
 export const FLAG = {
     GEAR: 1, FIRE: 2, GROUND: 4, ALIVE: 8, AB: 16, FALLING: 32, BRAKE: 64, SAFE: 128,
@@ -118,10 +129,26 @@ export const bldCheck = (b) => ((Math.round(b.x) * 31) ^ Math.round(b.z)) & 255;
 export const bldEntry = (index, b) => index * 256 + bldCheck(b);
 // 'bld' [name, clock, …entries]
 export const BLD_HEAD = 2, BLD_PER_EVENT = MAX_EVENT - BLD_HEAD;
-// 'sync' [name, 0]: a newcomer asks the host. The host's answer: the destroyed ones as a bitset, in parts
-//   [name, 1, epoch, part, parts, count, digest, …32-bit words] (bit i of word k: building 32 k + i)
-//   [name, 2, epoch, …bridge entries] (networld.js)
+// 'sync' [name, 0]: a newcomer asks the host. The host's answer (networld.js), in this order, the last part of the
+// bitset ending it:
+//   [name, 3, epoch, count, digest, …entries]  standing buildings that are damaged: entry = index × 256 + what is left
+//       of it (1 … 254 of 255), the worst first, DMG_PER_EVENT a message, at most DMG_EVENTS messages
+//   [name, 2, epoch, count, digest, …(bridge entry, state) pairs]  the bridges: state ≥ 0 down (its span broke that
+//       many metres along it), < 0 standing and damaged (−(1 … 254): what is left of it, of 255)
+//   [name, 1, epoch, part, parts, count, digest, …32-bit words]  the buildings down, as a bitset in parts (bit i of
+//       word k: building 32 k + i)
 export const SYNC_HEAD = 7, SYNC_WORDS = MAX_EVENT - SYNC_HEAD - 1;   // 56 words: 1792 buildings a part
+export const DMG_HEAD = 5, DMG_PER_EVENT = MAX_EVENT - DMG_HEAD, DMG_EVENTS = 16;   // 59 a message, 944 in all
+export const BRS_PER_EVENT = Math.floor((MAX_EVENT - DMG_HEAD) / 2);              // 29 bridges a message
+// what is left of something, as a byte for the wire (1 … 254: whole is never sent, nothing left is down)
+export const hpByte = (hp, max) => Math.min(254, Math.max(1, Math.ceil(hp / max * 255)));
+// ── Bridges (networld.js) ──
+// A bridge on the wire is its place in the towns' bridge list (towns.js builds them in the same order everywhere) with
+// a byte of where it stands; 'brg' [name, clock, …(entry, s) pairs]: bridges whose span fell on the sender's screen,
+// s: where along it (m) the span broke
+export const bridgeCheck = (br) => bldCheck(br.pos);
+export const bridgeEntry = (index, br) => index * 256 + bridgeCheck(br);
+export const BRG_HEAD = 2, BRG_PER_EVENT = Math.floor((MAX_EVENT - BRG_HEAD) / 2);   // 31
 // a digest of the list (where each building stands): two clients with the same one have the same towns
 export function listDigest(list) {
     let h = 0x811c9dc5 ^ list.length;

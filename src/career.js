@@ -1,6 +1,8 @@
 // ═══════════════════════════════════════════════════════════════
 // Career: XP, ranks, aircraft/paint unlocks, medals and lifetime stats.
-// Saved in localStorage. Every sortie's score becomes XP.
+// Saved in localStorage. Every sortie's score becomes XP. In multiplayer (multiplayer.js record) shooting down another
+// player scores nothing and counts no career kill or medal (the room's scoreboard is the reward); the host's AI bandits
+// score as enemies do in single player.
 // ═══════════════════════════════════════════════════════════════
 import { AIRCRAFT } from './config.js';
 
@@ -82,6 +84,7 @@ export class Career {
         const ev = game.events;
         ev.on('killed', (ac, { source, kind }) => {
             if (!source || (source !== game.player && source !== game.pilotMode) || ac.team !== 'red' || ac.isPlayer) return;
+            if (ac.puppet && ac.puppet.human) return; // (another player in multiplayer: no career kill, no medal; the room's scoreboard has it)
             this.data.kills++;
             this.sortieKills++;
             this.award('first_blood');

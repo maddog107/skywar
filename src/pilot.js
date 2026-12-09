@@ -107,7 +107,8 @@ export function tearSeatCanopy(s, amount) {
     if (dome) dome.scale.set(1 - torn * 0.25, 0.6 * (1 - torn * 0.35), 1 - torn * 0.25);
     return false;
 }
-export const isEnemySeat = (s) => !s.player && !s.dead && !!s.owner && s.owner.team === 'red';
+// (s.safe: a multiplayer pilot's parachute, which nothing may hurt)
+export const isEnemySeat = (s) => !s.player && !s.dead && !s.safe && !!s.owner && s.owner.team === 'red';
 // an enemy pilot (under his canopy or on the ground) takes `dmg`; the player (or his rifle) gets the kill
 export function hitEnemySeat(g, s, dmg, source) {
     if (s.dead || dmg <= 0) return;

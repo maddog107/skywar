@@ -306,7 +306,7 @@ function buildMenu() {
         mc.appendChild(b);
     }
     buildMissionList();
-    lobby = setupLobby({ game, settings, save, audio, seg });
+    lobby = setupLobby({ game, settings, save, audio, seg, select: selectAircraft });
     lobby.refresh();
     seg('segDifficulty', Object.entries(DIFFICULTY).map(([k, v]) => [k, v.label]), 'difficulty', updateBest);
     seg('segTime', Object.entries(TIMES).map(([k, v]) => [k, v.label]), 'time', () => world.setTime(settings.time));

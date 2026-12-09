@@ -334,7 +334,7 @@ export class NetOrdnance {
         if (E.x === E.x && _v.set(E.x, E.y, E.z).distanceTo(gh.pos) < REACH) gh.pos.copy(_v);
         this.bursts++;
         if (gh.rkt) {
-            if (this.endFx(gh.W, 'rkt', gh.pos, gh.vel, E.how) && this.splashes(gh.W, true, E.how, gh.pos)) this.mp.net.blast(gh.pos, gh.W.splash || 26, gh.W.damage * 2.2);
+            if (this.endFx(gh.W, 'rkt', gh.pos, gh.vel, E.how) && this.splashes(gh.W, true, E.how, gh.pos)) this.mp.net.blast(gh.pos, gh.W.splash || 26, gh.W.damage * 2.2, gh.W, 'rocket');
             this.remove(gh);
             return;
         }
@@ -365,7 +365,7 @@ export class NetOrdnance {
         const g = this.mp.game, at = gh.pos.clone(), s = g.surfaceAt(at.x, at.z, at.y + 2);
         if (!onBuilding && !onTarget && !wet) at.y = s.h;
         g.weapons.bombBurst(gh, at, s, wet, onTarget ? true : null, onBuilding);
-        if (!wet) this.mp.net.blast(at, gh.W.splash, gh.W.damage * 4);
+        if (!wet) this.mp.net.blast(at, gh.W.splash, gh.W.damage * 4, gh.W, gh.kind === 'buster' ? 'penetrator' : 'bomb');
     }
 
     // where a missile or a rocket ended, as weapons.js updateMissiles / detonate draw it: false if it went quietly

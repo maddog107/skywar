@@ -154,6 +154,7 @@ input[type=range] { accent-color: var(--accent); width: 170px; }
 /* ── Multiplayer lobby (src/mplobby.js): shown with the MULTIPLAYER mode; the single-player-only rows go ── */
 .mp-lobby { display: none; padding: 2px 0 6px; margin: 0 0 4px; border-bottom: 1px solid var(--line); }
 .setup.mp .mp-lobby { display: block; }
+#menu.mp-open .mp-banned { display: none; } /* jets nobody may fly in a multiplayer room (mplobby.js) */
 .setup.mp .sp-only, .setup.mp #best { display: none; }
 /* (no carrier, seaplane jetty or Ready Room drive-in in a multiplayer world: air, runway or taxi) */
 .setup.mp #segStart button[data-val="carrier"], .setup.mp #segStart button[data-val="water"], .setup.mp #segStart button[data-val="barracks"] { display: none; }
