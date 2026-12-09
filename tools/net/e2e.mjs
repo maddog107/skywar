@@ -22,6 +22,14 @@
 //   9. co-op: the host turns AI bandits on, the guest sees them as puppets and shoots one down (a claim the host applies)
 //  10. the host leaves: the guest becomes the host and flies what is left of the bandits
 //  11. a page served without a relay: the lobby reports that the server can't be reached, and stays in the menu
+// With --part p3 (protocol 3), after 1 and 2 instead of the rest (B asks for the X-100 in the hangar):
+//  P1. the X-100 isn't offered in the multiplayer hangar: B, who had it selected, flies the F-22 (and A sees one)
+//  P2. A brings down an airbase building and a bridge's span: down on B too (the same span); A's bomb half-wrecks a
+//      tower block
+//  P3. A hurts B, B ejects (J J): A sees the seat and the parachute (not a target) and the empty jet go in; the kill is
+//      A's on both scoreboards; B has a new jet
+//  P4. B leaves, C joins later: the airbase building and the span are down for C, the tower as damaged as on A
+// (screenshots with --shots: mp-p3-*.png)
 // Exit code 0 when everything held. Needs playwright-core: PLAYWRIGHT_CORE=<path to its index.mjs>, a local install,
 // or the copy in ~/git/flight-tool. Pages read their settings from a stubbed localStorage and never write it.
 // At most two game pages are open at a time (the third opens after the second has closed).
@@ -40,6 +48,7 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((a, s, i, all) => {
 const URL0 = args.url || 'http://localhost:8080/';
 const SHOTS = typeof args.shots === 'string' ? args.shots : null;
 const QUALITY = args.quality || 'low';
+const PART = args.part === 'p3' ? 'p3' : 'main';
 const ROOM = 'E2E' + Math.random().toString(36).slice(2, 6).toUpperCase();
 
 async function loadPlaywright() {
@@ -75,7 +84,11 @@ async function join(name, team, aircraft, room, extra = {}) {
     await page.waitForSelector('#menu.show', { timeout: 240000 });
     const P = { name, page, context, errors, ev: (fn, arg) => page.evaluate(fn, arg), close: () => context.close() };
     P.lobby = await P.ev(() => ({ name: document.getElementById('mpName').value, room: document.getElementById('mpRoom').value, shown: getComputedStyle(document.getElementById('mpLobby')).display !== 'none',
-        launch: document.getElementById('launchBtn').textContent.trim(), disabled: document.getElementById('launchBtn').disabled }));
+        launch: document.getElementById('launchBtn').textContent.trim(), disabled: document.getElementById('launchBtn').disabled,
+        // the hangar's list in the mode: the X-100 (and its heading) hidden, whatever was selected
+        x100: (() => { const el = document.querySelector('#acList .ac-item[data-id="x100"]'); return el ? getComputedStyle(el).display : 'missing'; })(),
+        offered: [...document.querySelectorAll('#acList .ac-item')].filter(el => getComputedStyle(el).display !== 'none').length,
+        selected: (document.querySelector('#acList .ac-item.sel') || {}).dataset?.id || '' }));
     await page.click('#launchBtn', { timeout: 240000, noWaitAfter: true });
     await page.waitForFunction(() => window.skywar && window.skywar.game.state === 'playing' && window.skywar.game.mode === 'multiplayer' && window.skywar.game.mp.link, null, { timeout: 300000 });
     // the test's hand on the stick: after the game has read the keyboard, window.__ctl (stick), __fire (trigger) and
@@ -154,8 +167,11 @@ const holdCamera = (P, t) => P.ev(async (t) => {
             const cam = g.camera;
             // (h.bomb: close on the bomb as it falls, the town below: our own, or the ghost of someone else's)
             const b = h.bomb && ([...g.mp.ord.ghosts].find(x => !x.rkt && x.mesh.visible) || (window.__bomb && g.weapons.bombs.includes(window.__bomb) ? window.__bomb : null));
+            // (h.seat: on someone else's ejection seat and parachute; h.k: further off, for something big)
+            const seat = h.seat && g.wreckage.seats.find(x => x.safe && x.owner && x.owner.puppet);
             if (b) { cam.position.copy(b.pos).add(v.set(9, 3, 12)); cam.up.set(0, 1, 0); cam.lookAt(b.pos); }
-            else { cam.position.set(h.x + 95, h.top + 75, h.z + 115); cam.up.set(0, 1, 0); cam.lookAt(v.set(h.x, h.y + 2, h.z)); }
+            else if (seat) { const p = seat.root.position; cam.position.set(p.x + 26, p.y + 9, p.z + 30); cam.up.set(0, 1, 0); cam.lookAt(v.set(p.x, p.y + 5, p.z)); }
+            else { const k = h.k || 1; cam.position.set(h.x + 95 * k, h.top + 75 * k, h.z + 115 * k); cam.up.set(0, 1, 0); cam.lookAt(v.set(h.x, h.y + 2, h.z)); }
             cam.fov = 50; cam.updateProjectionMatrix();
             g.shake = 0; if (g.cockpit) g.cockpit.enabled = false;
         };
@@ -187,14 +203,133 @@ const fingerprint = (P) => P.ev(async () => {
     return out;
 });
 
+// ── Protocol 3 (--part p3): airbase buildings and bridges, damage for a late joiner, ejecting ──
+async function partP3(A, B, fa) {
+    // both jets high and level, out of the way
+    for (const [P, x] of [[A, 0], [B, 3000]]) await P.ev((x) => { const g = window.skywar.game; window.__god = true; g.player.spawnAir(new (g.player.pos.constructor)(x, 3500, 3000), 0, 0.6); window.__ctl = { pitch: 0, roll: 0, yaw: 0, throttle: 0.85 }; }, x);
+    // ── P2. the targets: an airbase hangar, a bridge, a tower block (the same records on both pages: the fingerprint) ──
+    const T = await A.ev(() => {
+        const net = window.skywar.game.mp.net, list = net.list;
+        const hi = list.findIndex((b, i) => i >= net.towns && b.kind === 'hangar' && b.alive);
+        const ti = list.findIndex((b, i) => i < net.towns && b.kind === 'tower' && b.alive && b.maxHp > 1500);
+        // the bridge: the shortest one (the whole span in the picture)
+        let bi = -1;
+        net.bridges.forEach((br, i) => { if (br.alive && br.len > 100 && (bi < 0 || br.len < net.bridges[bi].len)) bi = i; });
+        const h = list[hi], t = list[ti], br = net.bridges[bi];
+        return { towns: net.towns, n: list.length, nb: net.bridges.length,
+            hangar: { i: hi, x: h.x, y: h.y, z: h.z, top: h.top, name: h.name, kind: h.kind },
+            tower: { i: ti, x: t.x, y: t.y, z: t.z, top: t.top, maxHp: t.maxHp },
+            bridge: { i: bi, x: br.pos.x, y: br.pos.y, z: br.pos.z, top: br.pos.y, len: br.len } };
+    });
+    check(T.hangar.i >= T.towns && T.bridge.i >= 0 && T.tower.i >= 0, 'the airbases\' buildings follow the towns\' in the list; bridges are listed', `${T.towns} town buildings + ${T.n - T.towns} airbase structures, ${T.nb} bridges; targets: ${T.hangar.name} #${T.hangar.i}, bridge #${T.bridge.i} (${T.bridge.len.toFixed(0)} m), tower block #${T.tower.i}`);
+    if (SHOTS) {
+        mkdirSync(SHOTS, { recursive: true });
+        await holdCamera(A, { ...T.bridge, k: 2.2 }); await holdCamera(B, { ...T.bridge, k: 2.2 });
+        await sleep(3000);
+        await Promise.all([A.page.screenshot({ path: SHOTS + '/mp-p3-bridge-before-A.png' }), B.page.screenshot({ path: SHOTS + '/mp-p3-bridge-before-B.png' })]);
+    }
+    // A's bombs: on the hangar and the bridge's deck, a round at a time until both are down; one beside the tower
+    const bombs = (pts) => A.ev((pts) => { const g = window.skywar.game; for (const t of pts) { const b = g.weapons.dropBomb(g.player, 'bomb'); b.pos.set(t.x, t.y, t.z); b.vel.set(0, -60, 0); } }, pts);
+    await bombs([{ x: T.tower.x + 18, y: T.tower.top + 500, z: T.tower.z }]);
+    for (let round = 0; round < 4; round++) {
+        const st = await A.ev((T) => { const net = window.skywar.game.mp.net; return { h: net.list[T.hangar.i].alive, br: net.bridges[T.bridge.i].alive }; }, T);
+        if (!st.h && !st.br) break;
+        const pts = [];
+        if (st.h) pts.push({ x: T.hangar.x, y: T.hangar.top + 500, z: T.hangar.z });
+        if (st.br) pts.push({ x: T.bridge.x, y: T.bridge.y + 500, z: T.bridge.z });
+        await bombs(pts);
+        await sleep(13000);
+    }
+    await sleep(2500);
+    const stateOf = (P) => P.ev((T) => {
+        const net = window.skywar.game.mp.net, br = net.bridges[T.bridge.i], t = net.list[T.tower.i];
+        return { hangar: net.list[T.hangar.i].alive, bridge: br.alive, fallen: br.fallen.map(f => (f ? 'X' : '-')).join(''), falling: br.falling.length, tower: t.alive ? Math.round(t.hp) : 0, down: net.downList().length, bridgesDown: net.bridgesDown() };
+    }, T);
+    const sa = await stateOf(A), sb = await stateOf(B);
+    check(!sa.hangar && !sb.hangar, 'A brings down an airbase building (' + T.hangar.name + '): down on B too', JSON.stringify({ A: sa.hangar, B: sb.hangar }));
+    check(!sa.bridge && !sb.bridge && sa.fallen === sb.fallen && sa.fallen.includes('X'), 'A drops a bridge\'s span: the same span is down on B', `A ${sa.fallen} / B ${sb.fallen}`);
+    check(sa.tower > 0 && sa.tower < T.tower.maxHp * 0.85, 'A\'s bomb beside the tower block leaves it standing, damaged', `${sa.tower} / ${T.tower.maxHp} hp on A, ${sb.tower} on B`);
+    if (SHOTS) {
+        await sleep(6000); // (the dust over the hangar and the spray under the span settle)
+        await Promise.all([A.page.screenshot({ path: SHOTS + '/mp-p3-bridge-down-A.png' }), B.page.screenshot({ path: SHOTS + '/mp-p3-bridge-down-B.png' })]);
+        await holdCamera(B, T.hangar);
+        await sleep(2500);
+        await B.page.screenshot({ path: SHOTS + '/mp-p3-hangar-down-B.png' });
+        await holdCamera(A, null); await holdCamera(B, null);
+        log('     screenshots: ' + SHOTS + '/mp-p3-bridge-before-A.png / -B.png, mp-p3-bridge-down-A.png / -B.png, mp-p3-hangar-down-B.png');
+    }
+
+    // ── P3. A hurts B; B ejects ──
+    await B.ev(() => { const g = window.skywar.game; window.__god = false; g.player.health = g.player.maxHealth; g.player.spawnAir(new (g.player.pos.constructor)(0, 3600, -2000), 0, 0.6); });
+    await until('spawn protection over on both', async () => { const va = await view(A), vb = await view(B); return va.peers[0].puppet && !va.peers[0].puppet.safe && vb.peers[0].puppet && !vb.peers[0].puppet.safe; }, 15000);
+    await A.ev(() => { const g = window.skywar.game, peer = [...g.mp.peers.values()][0]; window.__chase = { ac: peer.ents.get(0).ac, d: 250 }; });
+    await sleep(800);
+    const hp0 = (await view(B)).me.health;
+    await A.ev((hp) => { window.__stopBelow = hp - 6; window.__fire = true; }, hp0);
+    const hurt = await until('B\'s health drops', async () => { const v = await view(B); return v.me.health < hp0 - 5 ? v : null; }, 15000);
+    await A.ev(() => { const g = window.skywar.game; window.__fire = false; window.__stopBelow = null; window.__chase = null; g.player.spawnAir(new (g.player.pos.constructor)(0, 3500, 3000), 0, 0.6); });
+    const before = await view(B);
+    // J, J: the game's own key for it
+    await B.page.keyboard.press('KeyJ'); await sleep(150); await B.page.keyboard.press('KeyJ');
+    const out = await until('B ejects', () => B.ev(() => { const g = window.skywar.game; return g.state === 'dead' && g.lastDeath === 'ejected' ? { onFoot: !!g.pilotMode, seats: g.wreckage.seats.length } : null; }), 5000);
+    check(!!hurt && !!out && !out.onFoot, 'A hurts B, B ejects with J J: out of the jet, no walking about', out ? JSON.stringify(out) : '');
+    const seen = await until('A sees the seat and the parachute', () => A.ev(() => {
+        const g = window.skywar.game, peer = [...g.mp.peers.values()][0], wreck = peer && peer.ents.get(4095), s = g.wreckage.seats.find(x => x.owner && x.owner.puppet);
+        return s && s.deployed && wreck ? { safe: !!s.safe, chute: s.chute.visible, wreck: wreck.ac.callsign, alive: wreck.ac.alive, feed: window.__feed.filter(f => /EJECTED/.test(f)) } : null;
+    }), 8000);
+    check(!!seen && seen.safe && seen.chute && /EJECTED/.test(seen.wreck) && seen.feed.length > 0, 'A sees B\'s seat leave and the parachute open; it is nobody\'s target; the empty jet flies on', seen ? JSON.stringify(seen) : '');
+    if (SHOTS && seen) {
+        await holdCamera(A, { seat: true });
+        await sleep(1500);
+        await Promise.all([A.page.screenshot({ path: SHOTS + '/mp-p3-chute-A.png' }), B.page.screenshot({ path: SHOTS + '/mp-p3-chute-B.png' })]);
+        await holdCamera(A, null);
+        log('     screenshots: ' + SHOTS + '/mp-p3-chute-A.png (B\'s parachute on A), mp-p3-chute-B.png (B\'s own screen)');
+    }
+    const re = await until('B has a new jet', async () => { const v = await view(B); return v.me && v.me.alive && v.me.life === before.me.life + 1 && v.state === 'playing' ? v : null; }, 12000);
+    const newSeen = await until('A sees B\'s new jet', async () => { const v = await view(A); const p = v.peers[0] && v.peers[0].puppet; return p && p.alive && p.life === before.me.life + 1 ? p : null; }, 8000);
+    check(!!re && !!newSeen, 'B gets a new jet after the usual wait, and A sees it', newSeen ? `life ${newSeen.life}` : '');
+    await B.ev(() => { window.__god = true; });
+    const wentIn = await until('the empty jet goes in', () => A.ev(() => { const peer = [...window.skywar.game.mp.peers.values()][0]; return !peer.ents.has(4095) ? true : null; }), 40000);
+    await sleep(1000);
+    const va = await view(A), vb = await view(B);
+    const line = (v) => v.feed.find(f => /VIPER SHOT DOWN MAVERICK/.test(f));
+    check(!!wentIn && !!line(va) && !!line(vb), 'the empty jet goes in: the kill is A\'s (A hurt it before B left it), on both', `A: "${line(va)}"  B: "${line(vb)}"`);
+    const sca = await until('the scoreboards agree', async () => { const a = await view(A), b = await view(B); return JSON.stringify(a.score) === JSON.stringify(b.score) && a.kills === 1 ? a.score : null; }, 6000);
+    check(!!sca && vb.deaths === 1, 'both scoreboards agree: A 1 kill, B 1 loss', JSON.stringify(sca));
+
+    // ── P4. B leaves; C joins later ──
+    const downA = await stateOf(A);
+    await B.close();
+    await until('B is gone from A', async () => { const v = await view(A); return v.peers.length === 0 ? v : null; }, 10000);
+    const C = await join('ghost', 'blue', 'f14', ROOM);
+    const cs = await until('C has the state from the host', async () => { const s = await stateOf(C); return !s.hangar && !s.bridge ? s : null; }, 20000);
+    const fc = await fingerprint(C);
+    check(JSON.stringify(fc) === JSON.stringify(fa), 'C built the same world');
+    check(!!cs && cs.fallen === downA.fallen && cs.falling === 0 && cs.down === downA.down, 'a pilot who joins later has the airbase building and the same span down, as ruins', cs ? `C: ${cs.down} buildings down (A ${downA.down}), span ${cs.fallen}, ${cs.falling} pieces falling` : '');
+    const tC = cs ? cs.tower : -1;
+    check(!!cs && tC >= downA.tower && tC - downA.tower <= T.tower.maxHp / 255 + 1, 'and the damaged tower block as damaged as on A', `${tC} / ${T.tower.maxHp} hp on C, ${downA.tower} on A`);
+    if (SHOTS) {
+        await holdCamera(C, { ...T.bridge, k: 2.2 });
+        await sleep(6000);
+        await C.page.screenshot({ path: SHOTS + '/mp-p3-bridge-down-C.png' });
+        await holdCamera(C, null);
+        log('     screenshot: ' + SHOTS + '/mp-p3-bridge-down-C.png');
+    }
+    const errs = [...A.errors.map(e => 'A: ' + e), ...B.errors.map(e => 'B: ' + e), ...C.errors.map(e => 'C: ' + e)];
+    check(errs.length === 0, 'no page errors or console errors', errs.slice(0, 5).join('\n'));
+    await C.close(); await A.close();
+}
+
 try {
     log('room ' + ROOM + ' on ' + URL0 + ' (quality ' + QUALITY + ')');
     // ── 1. two pages join through the lobby ──
     const A = await join('viper', 'blue', 'f16', ROOM);
     log('A is in');
-    const B = await join('Maverick', 'red', 'f15', ROOM, { livery: 'navy' });
+    const B = await join('Maverick', 'red', PART === 'p3' ? 'x100' : 'f15', ROOM, { livery: 'navy' });
+    const bType = PART === 'p3' ? 'f22' : 'f15';
     log('B is in');
     check(A.lobby.shown && A.lobby.name === 'VIPER' && A.lobby.room === ROOM && !A.lobby.disabled, 'the lobby shows callsign and room, LAUNCH enabled', JSON.stringify(A.lobby));
+    check(A.lobby.x100 === 'none' && B.lobby.x100 === 'none' && A.lobby.offered > 20, 'the X-100 is not offered in the multiplayer hangar', `${A.lobby.offered} jets offered; the X-100's entry: display ${A.lobby.x100}`);
     // (a living puppet: a page that has only just launched may still be stalling, and is hidden to the other until it flies)
     let a = await until('A sees B\'s puppet', async () => { const v = await view(A); return v.peers.length === 1 && v.peers[0].puppet && v.peers[0].puppet.alive ? v : null; }, 60000);
     let b = await until('B sees A\'s puppet', async () => { const v = await view(B); return v.peers.length === 1 && v.peers[0].puppet && v.peers[0].puppet.alive ? v : null; }, 60000);
@@ -202,7 +337,8 @@ try {
     check(a.room === ROOM && b.room === ROOM && a.host === a.id && b.host === a.id, 'same room, the first one in is the host', `room ${a.room}, host ${a.host}`);
     check(a.name === 'VIPER' && b.name === 'MAVERICK' && a.team === 'blue' && b.team === 'red', 'callsigns and sides as typed', `${a.name} (${a.team}), ${b.name} (${b.team})`);
     const pa = b.peers[0].puppet, pb = a.peers[0].puppet;
-    check(pb.type === 'f15' && pb.team === 'red' && pb.callsign.startsWith('MAVERICK') && pb.inGame && pb.alive, 'A has a puppet of B: an F-15, red, MAVERICK, in game.aircraft', JSON.stringify(pb));
+    check(pb.type === bType && pb.team === 'red' && pb.callsign.startsWith('MAVERICK') && pb.inGame && pb.alive, 'A has a puppet of B: an ' + bType.toUpperCase() + ', red, MAVERICK, in game.aircraft', JSON.stringify(pb));
+    if (PART === 'p3') check(B.lobby.selected === 'f22' && b.me.type === 'f22', 'B had the X-100 selected: the hangar picked the F-22 instead, and B flies it', `selected ${B.lobby.selected}, flying ${b.me.type}`);
     check(pa.type === 'f16' && pa.team === 'blue' && pa.callsign.startsWith('VIPER') && pa.inGame && pa.alive, 'B has a puppet of A: an F-16, blue, VIPER, in game.aircraft', JSON.stringify(pa));
     check(a.aircraft === 2 && b.aircraft === 2, 'nothing else in the air (no AI, no wingmen)', `${a.aircraft} and ${b.aircraft} aircraft`);
     check(a.time === b.time && a.weather === b.weather, 'both fly in the room\'s time and weather', `${a.time}, ${a.weather}`);
@@ -210,6 +346,9 @@ try {
     // ── 2. the same world ──
     const fa = await fingerprint(A), fb = await fingerprint(B);
     check(JSON.stringify(fa) === JSON.stringify(fb), 'both pages built the same world', JSON.stringify(fa) + (JSON.stringify(fa) === JSON.stringify(fb) ? '' : ' vs ' + JSON.stringify(fb)));
+
+    if (PART === 'p3') await partP3(A, B, fa);
+    else {
 
     // ── 3. A flies a turn; B's puppet of A follows ──
     await A.ev(() => { const g = window.skywar.game; g.player.spawnAir(new (g.player.pos.constructor)(0, 3000, 3000), 0, 0.6); window.__ctl = { pitch: 0, roll: 0, yaw: 0, throttle: 0.85 }; });
@@ -533,6 +672,7 @@ try {
     const errs = [...A.errors.map(e => 'A: ' + e), ...B.errors.map(e => 'B: ' + e), ...C.errors.map(e => 'C: ' + e)];
     check(errs.length === 0, 'no page errors or console errors', errs.slice(0, 5).join('\n'));
     await C.close();
+    
 
     // ── 11. no relay to reach: the lobby says so and the menu stays ──
     {
@@ -560,6 +700,7 @@ try {
         await context.close();
         plain.close(); plain.closeAllConnections && plain.closeAllConnections();
     }
+    } // (PART main)
 } catch (e) {
     failed++;
     log('  FAIL ' + (e && e.stack || e));

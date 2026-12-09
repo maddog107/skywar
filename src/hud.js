@@ -106,7 +106,8 @@ export class HUD {
 
         // (a missile camera, the old one or the strikes one, shows the missile, not the jet's HUD)
         const missileView = game.missileCam || (game.strikes && game.strikes.cam) || game.spectating; // (and the sandbox's spectator camera)
-        if (p.alive && !missileView) {
+        const flown = p.alive && !p.abandoned; // (multiplayer: the empty jet a pilot ejected from is no longer his to fly)
+        if (flown && !missileView) {
             // central HUD symbology (clipped to combiner glass in the cockpit)
             ctx.save();
             let area;
@@ -123,7 +124,7 @@ export class HUD {
             ctx.restore();
             this.drawGunsight(game);
         }
-        if (p.alive && !missileView) this.drawControlAids(game);
+        if (flown && !missileView) this.drawControlAids(game);
         this.drawTargets(game);
         this.drawNav(game);
         this.drawThreats(game);
