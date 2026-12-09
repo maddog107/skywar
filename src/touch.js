@@ -20,6 +20,7 @@ export function setupTouch(input) {
             <button data-act="flares">FLR</button>
             <button data-act="weapon">WPN</button>
             <button data-act="camera">CAM</button>
+            <button data-act="missilecam">M-CAM</button>
             <button data-act="spoilers">BRK</button>
             <button data-act="flaps">FLAP</button>
             <button data-act="gear">GEAR</button>

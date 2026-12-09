@@ -12,7 +12,7 @@ import { GroundForces } from './ground.js';
 import { Wreckage } from './damage.js';
 import { Naval } from './naval.js';
 import { PilotOnFoot, spawnFallingBody, isEnemySeat, hitEnemySeat, shredEnemyCanopy, seatCanopyUp, seatCanopyCenter } from './pilot.js';
-import { Autopilot, runwayApproach, GLIDE_SLOPE } from './autopilot.js';
+import { Autopilot, CamHold, runwayApproach, GLIDE_SLOPE } from './autopilot.js';
 import { refSpeeds } from './aircraft.js';
 import { MISSIONS } from './missions.js';
 import { RingCourse } from './rings.js';
@@ -76,6 +76,7 @@ export class Game {
         this.ground = new GroundForces(this);
         this.naval = new Naval(this);
         this.autopilot = new Autopilot(this);
+        this.camHold = new CamHold(); // (flies the jet while a missile camera is up)
         // the war layer and its plug-ins (war.js, systems.js, docs/WAR.md)
         this.war = new War(this);
         this.systems = SYSTEMS.map(([name, S]) => (this[name] = new S(this)));
@@ -1162,6 +1163,7 @@ export class Game {
                 break;
             case 'missile':
                 if (p.bellied) break;
+                if (this.camHold.on) { this.leaveMissileCam(); break; } // (watching a missile: back to the jet first)
                 this.firePlayerMissile(); break;
             case 'flares': this.weapons.dropFlares(p, this.time); break;
             case 'gear':
@@ -1185,6 +1187,13 @@ export class Game {
                 break;
             }
         }
+    }
+
+    // back from a missile camera (K's or a strike's) to the jet
+    leaveMissileCam(msg = null) {
+        this.missileCam = null; this.missileCamHold = 0;
+        if (this.strikes) this.strikes.cam = null;
+        if (msg) this.addFeed(msg, '#ffc23f');
     }
 
     pause(on) {
@@ -1500,6 +1509,15 @@ export class Game {
             if (ap.override > 450) { ap.override = 0; ap.disengage('AUTOPILOT OFF — YOU HAVE CONTROL'); }
             else ap.update(dt, p);
         }
+        // watching a missile (K, or a strike's camera): the jet holds itself and the stick waits; a fresh stick or
+        // trigger press, or a new warning, brings the view back to the jet (autopilot.js CamHold)
+        const watching = !!(this.missileCam || (this.strikes && this.strikes.cam)), ch = this.camHold;
+        if (watching || ch.on || ch.blend > 0) {
+            const r = ch.update(dt, p, c, { watching, press: s.manual || s.yaw !== 0 || s.fire, approach: !!this.autopilot.active || (p.gear && !p.fixedGear), pullUp: this.pullUp, now: this.time });
+            if (r === 'hold') { st.pitch = st.roll = st.yaw = 0; if (p.speed > 1) this.aimDir.copy(p.vel).normalize(); s.fire = false; }
+            else if (r) { this.leaveMissileCam(r === 'approach' ? (p.gear ? 'GEAR DOWN: NO MISSILE CAMERA ON APPROACH' : 'AUTOPILOT FLYING: NO MISSILE CAMERA') : null); this.holdFire = s.fire; }
+        }
+        if (this.holdFire) { if (s.fire) s.fire = false; else this.holdFire = false; } // (the trigger that brought the view back doesn't fire)
         if (this.mode === 'sandbox') {
             // (the sandbox never runs dry: every store the jet carries stays topped up a little)
             if (p.spec.gun) p.ammo = p.spec.gun.ammo; p.fuel = 1; p.flameout = false; p.health = p.maxHealth; p.flares = Math.max(p.flares, 5);
