@@ -144,12 +144,13 @@ export function segmentModel(holder, length) {
 // ── Caps: the torn ends of a broken airframe ──
 // segmentModel shares the skin's triangles out between the sections, so where two sections meet both end in an open
 // edge: with a wing or the tail gone you would look into a hollow shell (and, where the skin is one-sided, straight
-// through it). addCaps closes every such edge, once per type: the edges between triangles of different sections are
-// chained into rings (the airframe's cross-section there, stair-stepped along the triangles) and each ring is filled
-// with a fan of dark, charred metal, one copy in each of the two sections. A whole airframe carries no caps at all
-// (inside it they would only cost a draw each): the rings are worked out once per type (prepareCaps, while the menu
-// is up; or at a type's first loss), a jet gets its cap meshes when it first loses a section (Wreckage.detach), and
-// showCaps turns on the ones that have come into the open.
+// through it). The caps close those edges. The edges between triangles of different sections are gathered into
+// rings (the airframe's cross-section there, stair-stepped along the triangles; edges that share a vertex or lie
+// within a few centimetres belong together, so a skin with cracks in it still gives whole rings), and each ring is
+// filled with a fan of dark, charred metal from its middle, one copy in each of the two sections. A whole airframe
+// carries no caps at all (inside it they would only cost a draw each): the rings are worked out once per type
+// (prepareCaps, while the menu is up; or at a type's first loss), a jet gets its cap meshes when it first loses a
+// section (Wreckage.detach), and showCaps turns on the ones that have come into the open.
 let _capMat = null;
 function capMaterial() {
     if (!_capMat) {
@@ -159,7 +160,7 @@ function capMaterial() {
     }
     return _capMat;
 }
-const Q = 500; // welding grid for the rings: 2 mm
+const Q = 500; // welding grid for the edges: 2 mm
 // The caps of a segmented model (its sections all in place): [{ region, facing, geometry }], each geometry in its
 // section's own space. Rings smaller than minSize m across are left (a seam, a rivet: nothing to see into).
 export function capGeometries(root, minSize = 0.25) {
@@ -170,11 +171,13 @@ export function capGeometries(root, minSize = 0.25) {
     const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), m = new THREE.Matrix4(), v = new THREE.Vector3();
     const ids = new Map(), P = [];               // welded vertices (root space): key → id; positions
     const first = new Map();                     // edge → the section of the first triangle on it (+1)
-    const edges = [];                            // edges between two sections: a, b, section 1, section 2
+    const edges = [];                            // edges between two sections: a, b, section 1, section 2, and the
+    const E = 7;                                 // unit normal of the second triangle (which way the skin faces there)
+    let zmin = Infinity, zmax = -Infinity;
     const vid = () => {
         const key = (Math.round(v.x * Q) + 65536) * 17179869184 + (Math.round(v.y * Q) + 65536) * 131072 + (Math.round(v.z * Q) + 65536);
         let id = ids.get(key);
-        if (id === undefined) { id = P.length / 3; ids.set(key, id); P.push(v.x, v.y, v.z); }
+        if (id === undefined) { id = P.length / 3; ids.set(key, id); P.push(v.x, v.y, v.z); if (v.z < zmin) zmin = v.z; if (v.z > zmax) zmax = v.z; }
         return id;
     };
     const tv = [0, 0, 0];
@@ -193,52 +196,67 @@ export function capGeometries(root, minSize = 0.25) {
                     const key = a < b ? a * 2097152 + b : b * 2097152 + a;
                     const f = first.get(key);
                     if (f === undefined) first.set(key, gi + 1);
-                    else if (f > 0 && f !== gi + 1) { edges.push(a, b, f - 1, gi); first.set(key, -1); }
+                    else if (f > 0 && f !== gi + 1) {
+                        const p0 = tv[0] * 3, p1 = tv[1] * 3, p2 = tv[2] * 3;
+                        const ux = P[p1] - P[p0], uy = P[p1 + 1] - P[p0 + 1], uz = P[p1 + 2] - P[p0 + 2], wx = P[p2] - P[p0], wy = P[p2 + 1] - P[p0 + 1], wz = P[p2 + 2] - P[p0 + 2];
+                        const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, nl = Math.hypot(nx, ny, nz) || 1;
+                        edges.push(a, b, f - 1, gi, nx / nl, ny / nl, nz / nl);
+                        first.set(key, -1);
+                    }
                 }
             }
         });
     });
-    // the edges of each pair of sections, chained end to end into rings
     const pairs = new Map();
-    for (let e = 0; e < edges.length; e += 4) {
+    for (let e = 0; e < edges.length; e += E) {
         const lo = Math.min(edges[e + 2], edges[e + 3]), hi = Math.max(edges[e + 2], edges[e + 3]), key = lo * 8 + hi;
         let p = pairs.get(key);
         if (!p) pairs.set(key, p = { lo, hi, list: [] });
-        p.list.push(edges[e], edges[e + 1]);
+        p.list.push(e);
     }
+    // edges closer than this are one ring (a crack in the skin, a panel modelled apart from its neighbour)
+    const join = Math.min(0.3, Math.max(0.06, 0.008 * (zmax - zmin)));
+    const d2 = (a, b) => (P[a] - P[b]) ** 2 + (P[a + 1] - P[b + 1]) ** 2 + (P[a + 2] - P[b + 2]) ** 2;
     for (const { lo, hi, list } of pairs.values()) {
-        const at = new Map(); // vertex → its edges (indices into list / 2)
-        for (let e = 0; e < list.length; e += 2) for (const q of [list[e], list[e + 1]]) { let a = at.get(q); if (!a) at.set(q, a = []); a.push(e); }
-        const used = new Uint8Array(list.length / 2), fan = [];
-        for (let e0 = 0; e0 < list.length; e0 += 2) {
-            if (used[e0 / 2]) continue;
-            // walk from this edge both ways until the ring closes or the chain ends
-            const ring = [list[e0], list[e0 + 1]];
-            used[e0 / 2] = 1;
-            for (let pass = 0; pass < 2; pass++) {
-                for (;;) {
-                    const tip = ring[ring.length - 1];
-                    let next = -1;
-                    for (const e of at.get(tip)) if (!used[e / 2]) { next = e; break; }
-                    if (next < 0) break;
-                    used[next / 2] = 1;
-                    ring.push(list[next] === tip ? list[next + 1] : list[next]);
-                }
-                ring.reverse();
+        // this pair's vertices, joined into rings (union-find): through their edges, and across cracks
+        const local = new Map(), verts = [], par = [], ea = [], eb = [];
+        const li = (q) => { let i = local.get(q); if (i === undefined) { i = verts.length; local.set(q, i); verts.push(q * 3); par.push(i); } return i; };
+        const find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+        for (const e of list) { ea.push(li(edges[e])); eb.push(li(edges[e + 1])); }
+        for (let k = 0; k < ea.length; k++) par[find(ea[k])] = find(eb[k]);
+        const cells = new Map();
+        for (let i = 0; i < verts.length; i++) {
+            const q = verts[i], cx = Math.floor(P[q] / join), cy = Math.floor(P[q + 1] / join), cz = Math.floor(P[q + 2] / join);
+            for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+                const arr = cells.get((cx + dx) * 4194304 + (cy + dy) * 2048 + (cz + dz));
+                if (arr) for (const j of arr) if (d2(q, verts[j]) < join * join) par[find(i)] = find(j);
             }
-            if (ring.length < 3) continue;
-            if (ring[0] === ring[ring.length - 1]) ring.pop();
-            let cx = 0, cy = 0, cz = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-            for (const q of ring) {
-                const x = P[q * 3], y = P[q * 3 + 1], z = P[q * 3 + 2];
-                cx += x; cy += y; cz += z;
-                if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
-            }
-            if (Math.hypot(x1 - x0, y1 - y0, z1 - z0) < minSize) continue;
-            cx /= ring.length; cy /= ring.length; cz /= ring.length;
-            for (let i = 0; i < ring.length; i++) {
-                const a = ring[i], b = ring[(i + 1) % ring.length];
-                fan.push(cx, cy, cz, P[a * 3], P[a * 3 + 1], P[a * 3 + 2], P[b * 3], P[b * 3 + 1], P[b * 3 + 2]);
+            const key = cx * 4194304 + cy * 2048 + cz;
+            let arr = cells.get(key);
+            if (!arr) cells.set(key, arr = []);
+            arr.push(i);
+        }
+        const rings = new Map(); // ring → what its edges add up to
+        for (let k = 0; k < ea.length; k++) {
+            const r = find(ea[k]), a = verts[ea[k]], b = verts[eb[k]], e = list[k], len = Math.sqrt(d2(a, b));
+            let c = rings.get(r);
+            if (!c) rings.set(r, c = { x: 0, y: 0, z: 0, w: 0, nx: 0, ny: 0, nz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], edges: [] });
+            c.x += (P[a] + P[b]) / 2 * len; c.y += (P[a + 1] + P[b + 1]) / 2 * len; c.z += (P[a + 2] + P[b + 2]) / 2 * len; c.w += len;
+            c.nx += edges[e + 4] * len; c.ny += edges[e + 5] * len; c.nz += edges[e + 6] * len;
+            for (let i = 0; i < 3; i++) { c.lo[i] = Math.min(c.lo[i], P[a + i], P[b + i]); c.hi[i] = Math.max(c.hi[i], P[a + i], P[b + i]); }
+            c.edges.push(a, b);
+        }
+        const fan = [];
+        for (const c of rings.values()) {
+            if (c.edges.length < 6 || !(c.w > 0)) continue;
+            if (Math.hypot(c.hi[0] - c.lo[0], c.hi[1] - c.lo[1], c.hi[2] - c.lo[2]) < minSize) continue;
+            // a sheet with no inside (a fin modelled as one surface) is cut in a line, not a ring: the skin along it
+            // all faces one way, and there is nothing to close. Round a ring the faces look every way.
+            if (Math.hypot(c.nx, c.ny, c.nz) > 0.8 * c.w) continue;
+            const cx = c.x / c.w, cy = c.y / c.w, cz = c.z / c.w;
+            for (let i = 0; i < c.edges.length; i += 2) {
+                const a = c.edges[i], b = c.edges[i + 1];
+                fan.push(cx, cy, cz, P[a], P[a + 1], P[a + 2], P[b], P[b + 1], P[b + 2]);
             }
         }
         if (!fan.length) continue;
