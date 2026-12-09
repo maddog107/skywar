@@ -920,7 +920,9 @@ export class HUD {
         const m = game.missileCam, t = m && m.target;
         if (t && t.pos && t.alive !== false && game.weapons.missiles.includes(m)) {
             const los = _v.subVectors(t.pos, m.pos), d = los.length();
-            const close = (m.vel.dot(los) - (t.vel ? t.vel.dot(los) : 0)) / Math.max(d, 1);
+            const away = (t.vel ? t.vel.dot(los) : 0) / Math.max(d, 1);
+            let close = m.vel.dot(los) / Math.max(d, 1) - away;
+            if (m.W && m.age < (m.W.boost || 0)) close = Math.max(close, (m.W.speed || 0) * 0.75 - away); // (still boosting: it'll be faster)
             const name = (t.isGround ? t.name : t.spec && t.spec.name) || t.name || 'TARGET';
             lines.push(String(name).toUpperCase() + ' · ' + (d / 1000).toFixed(1) + ' KM' + (close > 5 ? ' · ' + Math.ceil(d / close) + ' S TO GO' : ''));
         }
