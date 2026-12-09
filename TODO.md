@@ -42,9 +42,9 @@ Still to do before merging:
 - **Bomb aiming (CCIP pipper)**: `predictBomb` in src/weapons.js starts from the old belly release point
   (`ac.pos` 2.2 m down), but bombs now leave from a pylon station (src/pylons.js `releaseStore`): a few metres off.
   Predict from the station the next bomb will use (a "peek" that doesn't release it).
-- **Multiplayer**: the X-100 is allowed in PvP (probably should not be); career XP accrues from multiplayer kills;
-  bridges and airbase buildings are indestructible in multiplayer; no ejecting in multiplayer; partial building damage
-  is not sent to late joiners (only fallen buildings).
+- **Multiplayer**: (protocol 3 closed the X-100, career XP, bridges / airbase buildings, ejecting and late joiners'
+  damage gaps.) Still: a bomb on a runway digs a pavement crater (bases.js) on the bomber's screen only; ejecting when
+  shot down (single player's automatic ejection) isn't in multiplayer, only J J.
 - **Dusk/dawn** ground about 10% darker since the physical sky; lens flare weaker at dusk. Check against photos.
 - **Fireballs**: atlases use ~128 MB of GPU memory on high/ultra (consider smaller atlases on medium); slightly soft
   close up; a short gap at night after the fireball burns out and before the smoke reads.
@@ -65,6 +65,7 @@ Still to do before merging:
 ## How to check a change (from CLAUDE.md and this session)
 - `node --check` every src file, `node --test tests/`, the game starts with no console errors
   (`node tools/shots/harness.mjs out.png '{"mode":"dogfight"}'`).
-- Multiplayer: `node tools/net/e2e.mjs --url http://localhost:8080/` (restart `node server.mjs` first if relay.mjs or
-  the protocol changed), and after deploying `node tools/net/e2e.mjs --url https://maddog107.com/skywar/`.
+- Multiplayer: `node tools/net/e2e.mjs --url http://localhost:8080/` and the same with `--part p3` (restart
+  `node server.mjs` first if relay.mjs or the protocol changed), and after deploying the same against
+  `--url https://maddog107.com/skywar/`.
 - The bench numbers swing 20-40% when other heavy work runs on the machine: compare on a quiet machine.

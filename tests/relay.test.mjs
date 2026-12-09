@@ -177,7 +177,12 @@ describe('relay: names and message shapes', () => {
         for (let k = 0; k < proto.BLAST_PER_EVENT; k++) blast.push(65535, big, 54321.12, big, 7);
         const bld = ['bld', clock, ...new Array(proto.BLD_PER_EVENT).fill(6000 * 256 + 255)];
         const sync = ['sync', 1, 999999, 3, 4, 5917, 4294967295, ...new Array(proto.SYNC_WORDS).fill(4294967295)];
-        for (const e of [ord, blast, bld, sync]) {
+        // (protocol 3: the bridges, damage for a newcomer, ejecting)
+        const brg = ['brg', clock, ...new Array(proto.BRG_PER_EVENT).fill(0).flatMap(() => [999 * 256 + 255, 99999])];
+        const dmg = ['sync', 3, 999999, 99999, 4294967295, ...new Array(proto.DMG_PER_EVENT).fill(99999 * 256 + 254)];
+        const brs = ['sync', 2, 999999, 999, 4294967295, ...new Array(proto.BRS_PER_EVENT).fill(0).flatMap(() => [999 * 256 + 255, -254])];
+        const eject = ['eject', proto.MAX_LIFE];
+        for (const e of [ord, blast, bld, sync, brg, dmg, brs, eject]) {
             assert.ok(e.length <= proto.MAX_EVENT && proto.MAX_EVENT === MAX_EVENT, e[0] + ': ' + e.length + ' long');
             assert.ok(validEvent({ e, to: 9999 }), e[0] + ' passes');
             const bytes = JSON.stringify({ t: 'e', e, to: 9999 }).length;
