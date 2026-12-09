@@ -208,8 +208,9 @@ A model can look right in Blender and still be see-through in the game. Three th
   wing-root lenses had nothing behind them). models.js also draws any such material as a solid and warns.
 - **A canopy over a hole.** The Rafale's fuselage is a one-sided shell with no cockpit under the glass: from above
   you looked in through the canopy and out through the belly. `node tools/aircraft/interior.mjs rafale` added a tub
-  hung from the canopy's sill, an ejection seat and a pilot (materials `Tub_Interior`, `Pilot_Seat`, `Pilot_Suit`,
-  `Pilot_Helmet`).
+  hung from the canopy's sill (lined up behind the canopy's rail, closed by a bulkhead behind the seat), an ejection
+  seat and a pilot (materials `Tub_Interior`, `Pilot_Seat`, `Pilot_Suit`, `Pilot_Helmet`). It runs on the file as
+  imported, once (it refuses a file that already has a tub).
 - **A section shot off.** damage.js closes the cut with a dark cap (`capGeometries`); nothing to do per model.
 
 To check a model (or all of them) in the game's own renderer, from 26 directions, gear up and down, close round the
