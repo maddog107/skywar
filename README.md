@@ -97,7 +97,8 @@ You need a local server because the game uses ES modules and loads `.glb` models
   in a Humvee, drive to the gate, stop for the sentry, drive onto the apron, get out (E), walk to your
   jet, climb in (E), then taxi and take off. Flaps help: with full flaps a jet lifts off on its own.
 - **Hangar**: nine paint schemes and three loadouts (Balanced, Air Superiority, Strike). Bombs
-  have a CCIP impact pipper and leave craters.
+  have a CCIP impact pipper (from the pylon the next bomb leaves from: it and the impact agree within a
+  metre) and leave craters.
 - **Ejection, War Thunder trailer style**: eject (J J) into a first-person view under the parachute.
   You have an AK-47: shoot enemy parachutists (they shoot back), or shoot a pilot through his canopy,
   press E, and he gets shoved out while you take his jet. Your own abandoned jet or a friendly
@@ -125,7 +126,7 @@ You need a local server because the game uses ES modules and loads `.glb` models
 | L | Change loadout while stopped on a friendly pad (look behind in the air) |
 | T / Tab | Cycle target |
 | C (hold) / L (hold) | Padlock target / look behind |
-| V / K | Camera: chase, cockpit, far, cinematic / missile cam |
+| V / K | Camera: chase, cockpit, far, cinematic / missile cam (an autopilot holds the jet level meanwhile; K, the stick or the trigger: back to the jet) |
 | O | Photo mode (freeze, orbit, zoom, no HUD) |
 | H | Tailhook up/down (catch a carrier wire) |
 | F1 / ? | Help (controls) |

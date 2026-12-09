@@ -25,7 +25,9 @@ and the conventions every part follows. Read it before touching the war systems.
   - Strike types: cruise, hardened-target (penetrator), naval, air, rocket artillery, anti-ship, runway
     attack and multi-target.
   - A missile camera with follow, rear chase, side, target-facing and impact views. The player can leave it
-    at any time.
+    at any time. While it (or K's own missile camera) is up over the player's flying jet, autopilot.js `CamHold`
+    holds the jet: wings level or its gentle bank, its height, the ground avoided, the stick not read; a stick or
+    trigger press, a missile launched at it, a hit, pull up or a stall bring the view back (game.js updatePlayer).
 - **Mobile forces:**
   - TELs that drive, hide, deploy their stabilisers, raise the missile, fire, lower it and relocate. They
     hide in forests, valleys, tunnels and camouflaged compounds.
