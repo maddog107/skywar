@@ -81,7 +81,7 @@ export function gunPorts(ac) {
 // What a gun (config.js `gun`) looks like firing, from its name: kept on the gun.
 //   cal     calibre (mm);  real: the real gun's rounds a second (the flash flickers at that, not at the game's rate)
 //   rotary  a Gatling gun (its flashes run together) rather than one or two barrels (each shot its own flash)
-//   flash   the flash's size (about the length in metres of a typical tongue by day)
+//   flash   the flash's size (about the length in metres of a typical tongue: a little less by day, more at night)
 //   gas     the gas's size (1: an M61's ribbon);  carry: the share of the jet's speed the gas leaves with;
 //   push    how fast the muzzle blast throws it ahead (m/s);  drag: how quickly the air stops it (1/s)
 //   sparks  the chance of a burning grain with a flash;  light: its light at night (cd, firelight.js)
@@ -90,11 +90,11 @@ export function gunLook(gun) {
     const name = String(gun.name || '');
     const cal = gunCalibre(name), real = gunRealRate(name) || gun.rate || 30;
     const rotary = /M61|GAU|GSh-6/.test(name), avenger = /GAU-8/.test(name), shot = !!gun.pellets;
-    const flash = (cal / 20) * (rotary ? 1 : 1.25) * (avenger ? 1.2 : 1) * (shot ? 1.7 : 1);
+    const flash = Math.pow(cal / 20, 0.8) * (rotary ? 1 : 1.1) * (avenger ? 1.2 : 1) * (shot ? 1.7 : 1);
     const gas = avenger ? 2.6 : shot ? 2 : (cal / 20) * (rotary ? 1 : 1.15);
     return (gun.look = {
         cal, real, rotary, flash, gas,
         carry: avenger ? 0.96 : 0.3, push: avenger ? 36 : shot ? 20 : 9, drag: avenger ? 4.5 : 6,
-        sparks: rotary ? 0.75 : 0.9, light: 15 * flash * flash,
+        sparks: rotary ? 0.75 : 0.9, light: 6 * flash * flash,
     });
 }

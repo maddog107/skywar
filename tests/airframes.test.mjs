@@ -253,7 +253,7 @@ describe('damage sections: torn ends instead of a hollow shell', () => {
         const caps = capsOf(seg);
         assert.equal(made, caps.length);
         assert.equal(seg.children.reduce((n, g) => n + g.children.length, 0), before + made);
-        const pair = (a, b) => caps.filter(c => c.region === a && c.facing === b);
+        const pair = (a, b) => caps.filter(c => c.region === a && c.facing.length === 1 && c.facing[0] === b);
         for (const r of ['nose', 'tail', 'wingL', 'wingR']) { assert.equal(pair('center', r).length, 1, `centre|${r}`); assert.equal(pair(r, 'center').length, 1, `${r}|centre`); }
         assert.ok(caps.every(c => c.mesh.visible === false), 'hidden while the airframe is whole');
         assert.ok(caps.every(c => c.mesh.material.side === THREE.DoubleSide && c.mesh.material.userData.noPaint && !c.mesh.material.transparent));
@@ -304,20 +304,20 @@ describe('damage sections: torn ends instead of a hollow shell', () => {
         assert.ok(root0.length === 1 && root0[0].visible, 'its root is closed');
         const stub = ac.regions.center.children.filter(m => m.userData.cap);
         assert.equal(stub.length, 4, 'the centre got all its caps at the first loss');
-        assert.deepEqual(stub.filter(m => m.visible).map(m => m.userData.cap), ['wingL']);
+        assert.deepEqual(stub.filter(m => m.visible).map(m => m.userData.cap.join()), ['wingL']);
         // the next jet of the type shares the rings (worked out once), and a second loss adds no more meshes
         const all = () => Object.values(ac.regions).reduce((n, g) => n + g.children.filter(m => m.userData.cap).length, 0);
         const n = all();
         assert.equal(n, 8);
         w.detach(ac, 'tail', 1);
         assert.equal(all(), n);
-        assert.deepEqual(stub.filter(m => m.visible).map(m => m.userData.cap).sort(), ['tail', 'wingL']);
+        assert.deepEqual(stub.filter(m => m.visible).map(m => m.userData.cap.join()).sort(), ['tail', 'wingL']);
         const seg2 = boxJet(), root2 = new THREE.Group();
         root2.add(seg2); scene.add(root2); root2.updateMatrixWorld(true);
         const ac2 = { ...ac, model: seg2, regions: Object.fromEntries(seg2.children.map(g => [g.userData.region, g])), lostRegions: new Set(), capsMade: false, root: root2 };
         w.detach(ac2, 'nose', 1);
         const c2 = ac2.regions.center.children.filter(m => m.userData.cap);
-        assert.equal(c2.find(m => m.userData.cap === 'nose').geometry, stub.find(m => m.userData.cap === 'nose').geometry, 'one geometry a type');
+        assert.equal(c2.find(m => m.userData.cap.join() === 'nose').geometry, stub.find(m => m.userData.cap.join() === 'nose').geometry, 'one geometry a type');
     });
 
     test('on the real models: every section of every type has its ends, and the one-sided airframes are closed by them', async () => {
@@ -333,7 +333,7 @@ describe('damage sections: torn ends instead of a hollow shell', () => {
                 // (a section that touches the centre is closed against it; a biplane's wings hang on the nose)
                 const mine = caps.filter(c => c.region === r);
                 assert.ok(mine.length >= 1 && mine.every(c => c.mesh.geometry.attributes.position.count >= 9), `${id}: ${r} has no torn end`);
-                assert.ok(caps.some(c => c.facing === r && c.region !== r), `${id}: nothing closes the airframe where ${r} was`);
+                assert.ok(caps.some(c => c.facing.includes(r) && c.region !== r), `${id}: nothing closes the airframe where ${r} was`);
             }
             assert.ok(caps.every(c => !c.mesh.visible));
             rows.push(`${id} ${caps.length}`);

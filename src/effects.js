@@ -319,15 +319,16 @@ class ParticleSystem {
     }
 
     // heat: 0 = plain smoke, 1 = white-hot; it cools to 0 over the first heatT of the particle's life.
-    // stretch: streak length per m/s of speed (sparks system only).
-    emit(pos, vel, life, size0, size1, col0, col1, alpha0, alpha1, drag = 0.5, grav = 0, heat = 0, heatT = 0.5, spin = 1, stretch = 0) {
+    // stretch: streak length per m/s of speed (sparks system only). age0: the share of its life it has already lived
+    // (0.08 and more: it is there at once, without the fade-in: gas at a gun's port).
+    emit(pos, vel, life, size0, size1, col0, col1, alpha0, alpha1, drag = 0.5, grav = 0, heat = 0, heatT = 0.5, spin = 1, stretch = 0, age0 = 0) {
         if (this.count >= this.max) return;
         if (this.knee) { col0 = kneeColour(col0, _k0); col1 = kneeColour(col1, _k1); }
         const i = this.count++;
         const i3 = i * 3;
         this.p[i3] = pos.x; this.p[i3 + 1] = pos.y; this.p[i3 + 2] = pos.z;
         this.v[i3] = vel.x; this.v[i3 + 1] = vel.y; this.v[i3 + 2] = vel.z;
-        this.life[i] = this.maxLife[i] = life;
+        this.maxLife[i] = life; this.life[i] = life * (1 - age0);
         this.s0[i] = size0; this.s1[i] = size1;
         this.c0[i3] = col0[0]; this.c0[i3 + 1] = col0[1]; this.c0[i3 + 2] = col0[2];
         this.c1[i3] = col1[0]; this.c1[i3 + 1] = col1[1]; this.c1[i3 + 2] = col1[2];
@@ -1079,7 +1080,11 @@ export class Effects {
             P[k + 6] = b.x + side.x * w * 0.4; P[k + 7] = b.y + side.y * w * 0.4; P[k + 8] = b.z + side.z * w * 0.4;
             P[k + 9] = b.x - side.x * w * 0.4; P[k + 10] = b.y - side.y * w * 0.4; P[k + 11] = b.z - side.z * w * 0.4;
             const c = bl.color;
-            const fade = Math.min(1, bl.life * 2) * (dist > 6000 ? 0 : 1 - dist / 6000) * glow;
+            // (a tracer's element lights a moment after the round has left the barrel: dark for its first ~30 m, fully
+            // alight by ~100 m, so it neither shows the gun nor dazzles the pilot firing it)
+            const age = bl.t0 > 0 ? bl.t0 - bl.life : 1;
+            if (age < 0.03) continue;
+            const fade = Math.min(1, bl.life * 2) * (dist > 6000 ? 0 : 1 - dist / 6000) * glow * (age < 0.09 ? (age - 0.03) / 0.06 : 1);
             for (let v = 0; v < 2; v++) { C[k + v * 3] = c[0] * fade; C[k + v * 3 + 1] = c[1] * fade; C[k + v * 3 + 2] = c[2] * fade; }
             for (let v = 2; v < 4; v++) { C[k + v * 3] = c[0] * 0.15 * fade; C[k + v * 3 + 1] = c[1] * 0.1 * fade; C[k + v * 3 + 2] = c[2] * 0.05 * fade; }
             n++;

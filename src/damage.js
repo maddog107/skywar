@@ -144,13 +144,14 @@ export function segmentModel(holder, length) {
 // ── Caps: the torn ends of a broken airframe ──
 // segmentModel shares the skin's triangles out between the sections, so where two sections meet both end in an open
 // edge: with a wing or the tail gone you would look into a hollow shell (and, where the skin is one-sided, straight
-// through it). The caps close those edges. The edges between triangles of different sections are gathered into
-// rings (the airframe's cross-section there, stair-stepped along the triangles; edges that share a vertex or lie
-// within a few centimetres belong together, so a skin with cracks in it still gives whole rings), and each ring is
-// filled with a fan of dark, charred metal from its middle, one copy in each of the two sections. A whole airframe
-// carries no caps at all (inside it they would only cost a draw each): the rings are worked out once per type
-// (prepareCaps, while the menu is up; or at a type's first loss), a jet gets its cap meshes when it first loses a
-// section (Wreckage.detach), and showCaps turns on the ones that have come into the open.
+// through it). The caps close those edges. For each section, the edges it shares with triangles of other sections
+// are gathered into rings (the airframe's cross-section there, stair-stepped along the triangles: round a wing root,
+// or round a tail that borders the centre and both wings; edges that share a vertex or lie within a few centimetres
+// belong together, so a skin with cracks in it still gives whole rings), and each ring is filled with a fan of dark,
+// charred metal from its middle. A whole airframe carries no caps at all (inside it they would only cost a draw
+// each): the rings are worked out once per type (prepareCaps, while the menu is up; or at a type's first loss), a
+// jet gets its cap meshes when it first loses a section (Wreckage.detach), and showCaps turns on the ones that have
+// come into the open.
 let _capMat = null;
 function capMaterial() {
     if (!_capMat) {
@@ -161,8 +162,9 @@ function capMaterial() {
     return _capMat;
 }
 const Q = 500; // welding grid for the edges: 2 mm
-// The caps of a segmented model (its sections all in place): [{ region, facing, geometry }], each geometry in its
-// section's own space. Rings smaller than minSize m across are left (a seam, a rivet: nothing to see into).
+// The caps of a segmented model (its sections all in place): [{ region, facing: [sections], geometry }], each
+// geometry in its section's own space, closing that section's rings toward the sections in `facing`. Rings smaller
+// than minSize m across are left (a seam, a rivet: nothing to see into).
 export function capGeometries(root, minSize = 0.25) {
     const out = [];
     const groups = root.children.filter(c => c.userData.region);
@@ -172,7 +174,7 @@ export function capGeometries(root, minSize = 0.25) {
     const ids = new Map(), P = [];               // welded vertices (root space): key → id; positions
     const first = new Map();                     // edge → the section of the first triangle on it (+1)
     const edges = [];                            // edges between two sections: a, b, section 1, section 2, and the
-    const E = 7;                                 // unit normal of the second triangle (which way the skin faces there)
+    const E = 7;                                 // unit normal of the skin there (the second triangle's)
     let zmin = Infinity, zmax = -Infinity;
     const vid = () => {
         const key = (Math.round(v.x * Q) + 65536) * 17179869184 + (Math.round(v.y * Q) + 65536) * 131072 + (Math.round(v.z * Q) + 65536);
@@ -207,18 +209,16 @@ export function capGeometries(root, minSize = 0.25) {
             }
         });
     });
-    const pairs = new Map();
-    for (let e = 0; e < edges.length; e += E) {
-        const lo = Math.min(edges[e + 2], edges[e + 3]), hi = Math.max(edges[e + 2], edges[e + 3]), key = lo * 8 + hi;
-        let p = pairs.get(key);
-        if (!p) pairs.set(key, p = { lo, hi, list: [] });
-        p.list.push(e);
-    }
+    // every section's own share of those edges (an edge between two sections is on both their rings)
+    const mine = groups.map(() => []);
+    for (let e = 0; e < edges.length; e += E) { mine[edges[e + 2]].push(e); mine[edges[e + 3]].push(e); }
     // edges closer than this are one ring (a crack in the skin, a panel modelled apart from its neighbour)
     const join = Math.min(0.3, Math.max(0.06, 0.008 * (zmax - zmin)));
     const d2 = (a, b) => (P[a] - P[b]) ** 2 + (P[a + 1] - P[b + 1]) ** 2 + (P[a + 2] - P[b + 2]) ** 2;
-    for (const { lo, hi, list } of pairs.values()) {
-        // this pair's vertices, joined into rings (union-find): through their edges, and across cracks
+    groups.forEach((grp, gi) => {
+        const list = mine[gi];
+        if (!list.length) return;
+        // its vertices, joined into rings (union-find): through their edges, and across cracks
         const local = new Map(), verts = [], par = [], ea = [], eb = [];
         const li = (q) => { let i = local.get(q); if (i === undefined) { i = verts.length; local.set(q, i); verts.push(q * 3); par.push(i); } return i; };
         const find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
@@ -240,40 +240,42 @@ export function capGeometries(root, minSize = 0.25) {
         for (let k = 0; k < ea.length; k++) {
             const r = find(ea[k]), a = verts[ea[k]], b = verts[eb[k]], e = list[k], len = Math.sqrt(d2(a, b));
             let c = rings.get(r);
-            if (!c) rings.set(r, c = { x: 0, y: 0, z: 0, w: 0, nx: 0, ny: 0, nz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], edges: [] });
+            if (!c) rings.set(r, c = { x: 0, y: 0, z: 0, w: 0, nx: 0, ny: 0, nz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], edges: [], facing: 0 });
             c.x += (P[a] + P[b]) / 2 * len; c.y += (P[a + 1] + P[b + 1]) / 2 * len; c.z += (P[a + 2] + P[b + 2]) / 2 * len; c.w += len;
             c.nx += edges[e + 4] * len; c.ny += edges[e + 5] * len; c.nz += edges[e + 6] * len;
             for (let i = 0; i < 3; i++) { c.lo[i] = Math.min(c.lo[i], P[a + i], P[b + i]); c.hi[i] = Math.max(c.hi[i], P[a + i], P[b + i]); }
             c.edges.push(a, b);
+            c.facing |= 1 << (edges[e + 2] === gi ? edges[e + 3] : edges[e + 2]);
         }
-        const fan = [];
+        // the rings by the sections they face (a ring round a tail faces the centre and both wings)
+        const fans = new Map();
         for (const c of rings.values()) {
             if (c.edges.length < 6 || !(c.w > 0)) continue;
             if (Math.hypot(c.hi[0] - c.lo[0], c.hi[1] - c.lo[1], c.hi[2] - c.lo[2]) < minSize) continue;
             // a sheet with no inside (a fin modelled as one surface) is cut in a line, not a ring: the skin along it
             // all faces one way, and there is nothing to close. Round a ring the faces look every way.
             if (Math.hypot(c.nx, c.ny, c.nz) > 0.8 * c.w) continue;
+            let fan = fans.get(c.facing);
+            if (!fan) fans.set(c.facing, fan = []);
             const cx = c.x / c.w, cy = c.y / c.w, cz = c.z / c.w;
             for (let i = 0; i < c.edges.length; i += 2) {
                 const a = c.edges[i], b = c.edges[i + 1];
                 fan.push(cx, cy, cz, P[a], P[a + 1], P[a + 2], P[b], P[b + 1], P[b + 2]);
             }
         }
-        if (!fan.length) continue;
-        for (const [gi, other] of [[lo, hi], [hi, lo]]) {
-            const grp = groups[gi];
+        // (into the section's own space: its meshes sit about its pivot)
+        grp.updateMatrix();
+        m.copy(grp.matrix).invert();
+        for (const [bits, fan] of fans) {
             const arr = new Float32Array(fan);
-            // (into the section's own space: its meshes sit about its pivot)
-            grp.updateMatrix();
-            m.copy(grp.matrix).invert();
             for (let i = 0; i < arr.length; i += 3) { v.set(arr[i], arr[i + 1], arr[i + 2]).applyMatrix4(m); arr[i] = v.x; arr[i + 1] = v.y; arr[i + 2] = v.z; }
             const geo = new THREE.BufferGeometry();
             geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
             geo.computeVertexNormals();
             geo.computeBoundingSphere();
-            out.push({ region: grp.userData.region, facing: groups[other].userData.region, geometry: geo });
+            out.push({ region: grp.userData.region, facing: groups.filter((_, i) => bits & (1 << i)).map(g => g.userData.region), geometry: geo });
         }
-    }
+    });
     return out;
 }
 
@@ -310,7 +312,10 @@ export function showCaps(regions, lost) {
     for (const r in regions) {
         const g = regions[r];
         if (!g) continue;
-        for (const c of g.children) { const o = c.userData.cap; if (o) c.visible = lost.has(r) || lost.has(o); }
+        for (const c of g.children) {
+            const f = c.userData.cap;
+            if (f) c.visible = lost.has(r) || f.some(o => lost.has(o));
+        }
     }
 }
 

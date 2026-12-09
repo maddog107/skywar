@@ -232,7 +232,7 @@ export class Weapons {
     newBullet(pos, vel, owner, damage, life, tracer, color) {
         const b = this.bulletPool.pop() || { pos: new THREE.Vector3(), vel: new THREE.Vector3(), pooled: true };
         b.pos.copy(pos); b.vel.copy(vel);
-        b.owner = owner; b.team = owner.team; b.damage = damage; b.life = life; b.tracer = tracer; b.color = color;
+        b.owner = owner; b.team = owner.team; b.damage = damage; b.life = b.t0 = life; b.tracer = tracer; b.color = color;
         b.flak = false; b.fuse = 0; b.small = false; b.def = null; b.whizzed = false; b.cal = 0; b.rep = 0; b.skips = 0;
         this.bullets.push(b);
         return b;

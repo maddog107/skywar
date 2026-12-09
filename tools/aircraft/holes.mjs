@@ -5,6 +5,7 @@
 // Run (the game served from this checkout; one headless browser on the machine at a time):
 //   node tools/aircraft/holes.mjs --url http://localhost:8080/ --types all --out /tmp/holes [--sheets offenders|all|none]
 //        [--types f16,fa18,...] [--states clean,gear,canopy,far,dmg,piece] [--size 384] [--quality high]
+//        [--dirs "0,0,1;1,1,0"] [--cell 256]    only these directions, in bigger cells (a closer look at one view)
 // Writes <out>/holes.json (every number), <out>/<type>-<state>.png contact sheets and prints a table.
 //
 // Per view, three pictures of the one aircraft (its own scene, the game's renderer, materials and shader programs):
@@ -43,6 +44,8 @@ const SIZE = +(args.size || 384);
 const SHEETS = args.sheets || 'offenders';
 const STATES = (args.states || 'clean,gear,canopy,far,dmg,piece').split(',');
 const HOLE_PX = +(args.holepx || 12); // a connected see-through patch this big (at --size) makes a state an offender
+const DIRS = args.dirs ? String(args.dirs).split(';').map(d => d.split(',').map(Number)) : null;
+const CELL = +(args.cell || 256);
 
 // ── in the page ──
 // (one function, sent to the page once; it keeps its state in window.__holes)
@@ -71,8 +74,9 @@ async function pageSetup(S) {
     return Object.keys(cfg.AIRCRAFT);
 }
 
-async function pageMeasure({ id, states, sheets, holePx, cell }) {
+async function pageMeasure({ id, states, sheets, holePx, cell, dirs }) {
     const W = window.__holes, { THREE, renderer, scene, cam, rt, S } = W;
+    const DIRS = dirs || W.dirs;
     const ac = new W.Aircraft(W.game, id, { team: 'blue' });
     scene.add(ac.root); // (out of the game's scene, into ours)
     ac.root.position.set(0, 0, 0); ac.root.quaternion.identity();
@@ -150,8 +154,9 @@ async function pageMeasure({ id, states, sheets, holePx, cell }) {
     const holeMask = new Uint8Array(S * S);
     // sheet: 13 × 2 cells as drawn (over magenta) above 13 × 2 of the diagnosis
     let sheet = null, sctx = null, tmp = null, tctx = null;
-    const cols = 13;
+    let cols = 13;
     const sheetStart = (n) => {
+        cols = Math.min(13, n);
         const rows = Math.ceil(n / cols);
         sheet = document.createElement('canvas'); sheet.width = cols * cell; sheet.height = rows * 2 * cell;
         sctx = sheet.getContext('2d'); sctx.fillStyle = '#222'; sctx.fillRect(0, 0, sheet.width, sheet.height);
@@ -229,9 +234,9 @@ async function pageMeasure({ id, states, sheets, holePx, cell }) {
     const sphereViews = (name, wantSheet, sph0 = null) => {
         const L = classify();
         const sph = sph0 || frame(), R = Math.max(sph.radius, 0.5), fov = 14, d = R / Math.sin(fov * Math.PI / 360) * 1.04, c = sph.center;
-        const rows = wantSheet ? sheetStart(W.dirs.length) : 0;
+        const rows = wantSheet ? sheetStart(DIRS.length) : 0;
         const out = [];
-        W.dirs.forEach(([x, y, z], k) => {
+        DIRS.forEach(([x, y, z], k) => {
             const n = Math.hypot(x, y, z);
             const up = x === 0 && z === 0 ? [0, 0, -1] : [0, 1, 0];
             const r = view(L, [c.x + x / n * d, c.y + y / n * d, c.z + z / n * d], [c.x, c.y, c.z], up, fov, k, rows, `${x},${y},${z}`, wantSheet);
@@ -346,7 +351,7 @@ const pct = (a, b) => (b ? (100 * a / b).toFixed(a / b < 0.001 ? 3 : 2) : '0') +
 console.log('type     state         worst hole (view)            holeMax  back%   inv%    glassSky%  sort   far cover');
 for (const id of types) {
     let r;
-    try { r = await s.eval(pageMeasure, { id, states: STATES, sheets: SHEETS, holePx: HOLE_PX, cell: 256 }); } catch (e) { console.log(id, 'FAILED', String(e).slice(0, 400)); continue; }
+    try { r = await s.eval(pageMeasure, { id, states: STATES, sheets: SHEETS, holePx: HOLE_PX, cell: CELL, dirs: DIRS }); } catch (e) { console.log(id, 'FAILED', String(e).slice(0, 400)); continue; }
     for (const [name, st] of Object.entries(r.states)) {
         if (st.sheet) { await writeFile(`${OUT}/${id}-${name}.png`, Buffer.from(st.sheet.split(',')[1], 'base64')); delete st.sheet; st.hasSheet = true; }
         if (!st.views.length) { console.log(id.padEnd(8), name.padEnd(13), st.none ? '(no far model)' : ''); continue; }

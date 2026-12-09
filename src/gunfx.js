@@ -25,9 +25,9 @@ const NEAR = 450, MID = 1500;  // m: full effect · flash and a little gas · be
 const GAS_PUFFS = { low: 0, medium: 2, high: 4, ultra: 6 }; // most puffs a port lays along its path in one frame
 
 const _p = new THREE.Vector3(), _q = new THREE.Vector3(), _f = new THREE.Vector3(), _o = new THREE.Vector3(), _v = new THREE.Vector3(), _d = new THREE.Vector3();
-const GAS0 = [0.5, 0.46, 0.4], GAS1 = [0.64, 0.62, 0.59], SPARK0 = [2.6, 1.6, 0.5], SPARK1 = [1.2, 0.4, 0.05];
+const GAS0 = [0.4, 0.37, 0.32], GAS1 = [0.6, 0.58, 0.55], SPARK0 = [2.6, 1.6, 0.5], SPARK1 = [1.2, 0.4, 0.05];
 const _c0 = [0, 0, 0], _c1 = [0, 0, 0];
-const LIGHT = { color: FIRE_COLORS.muzzle, core: 0.9, cloud: 0.15, glow: 0.5, flicker: 0, vel: null };
+const LIGHT = { color: FIRE_COLORS.muzzle, core: 0.9, cloud: 0.15, glow: 0.25, flicker: 0, vel: null };
 const rnd = (a, b) => a + Math.random() * (b - a);
 const touch = (a, n) => { a.needsUpdate = true; a.clearUpdateRanges?.(); a.addUpdateRange?.(0, n); };
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -67,31 +67,37 @@ const FS = /* glsl */`
     }
     // flame by heat: deep orange where it thins → yellow → white-hot at the root (linear; above 1 only at the core)
     vec3 flame(float h) {
-        vec3 c = mix(vec3(0.9, 0.2, 0.03), vec3(1.25, 0.6, 0.14), smoothstep(0.0, 0.45, h));
-        return mix(c, vec3(1.7, 1.45, 1.05), smoothstep(0.45, 1.0, h));
+        vec3 c = mix(vec3(0.95, 0.24, 0.03), vec3(1.3, 0.72, 0.2), smoothstep(0.0, 0.4, h));
+        return mix(c, vec3(1.55, 1.36, 1.0), smoothstep(0.35, 0.95, h));
     }
     void main() {
         float seed = vPar.x, I;
         if (vPar.z < 0.5) {
             float u = vUv.y, v = vUv.x * 2.0 - 1.0;
-            float n = noise(vec2(u * 3.5 + seed * 17.3, seed * 31.7));
-            float n2 = noise(vec2(u * 8.0 - seed * 7.1, v * 2.5 + seed * 3.3));
+            float n = noise(vec2(u * 3.5 + seed * 17.3, seed * 31.7));           // slow: where it bends and tapers
+            float n2 = noise(vec2(u * 9.0 - seed * 7.1, v * 3.0 + seed * 3.3));  // its ragged edge
+            float n3 = noise(vec2(u * 5.0 + seed * 11.0, v * 1.6 - seed * 5.0)); // the tip breaking up
             // the envelope: out of the bore at once, a ragged taper whose end comes sooner or later
-            float w = (0.3 + 0.7 * smoothstep(0.0, 0.1, u)) * (1.0 - smoothstep(0.3 + 0.45 * n, 0.98, u));
-            float bend = (n - 0.5) * 0.55 * u;
+            float taper = 1.0 - smoothstep(0.22 + 0.5 * n, 0.98, u);
+            float w = max(0.0, (0.2 + 0.5 * smoothstep(0.0, 0.2, u) + 0.55 * (n2 - 0.5) * u) * taper) * 0.8;
+            float bend = (n - 0.5) * 0.4 * u;
             float d = abs(v - bend) / max(w, 1e-3);
-            float body = (1.0 - smoothstep(0.25, 1.0, d)) * (0.5 + 0.95 * n2);
-            I = body * (0.4 + 2.0 * exp(-u * 8.0)) * step(d, 1.0);
+            float body = (1.0 - smoothstep(0.15, 1.0, d)) * step(d, 1.0);
+            body *= mix(1.0, smoothstep(0.3, 0.62, n3 + 0.3 * (1.0 - u)), smoothstep(0.25, 0.85, u));
+            // white-hot in the first few centimetres
+            float core = exp(-u * 9.0) * (1.0 - smoothstep(0.0, 1.0, abs(v) / 0.4));
+            I = (body * (0.4 + 0.45 * n2) + 2.2 * core) * smoothstep(0.0, 0.025, u);
         } else {
             vec2 p = vUv * 2.0 - 1.0;
             float r = length(p), a = atan(p.y, p.x);
-            float lobes = 0.4 + 0.6 * noise(vec2(a * 1.9 + seed * 13.1, seed * 5.7));
-            I = exp(-r * r / (0.1 * lobes + 0.015)) * 1.5 + 0.22 * exp(-r * 3.2);
+            float lobes = 0.25 + 0.75 * noise(vec2(a * 1.9 + seed * 13.1, seed * 5.7));
+            float spike = pow(noise(vec2(a * 5.0 - seed * 9.0, seed * 3.1)), 3.0);
+            I = exp(-r * r / (0.09 * lobes + 0.012)) * 1.5 + 0.9 * spike * exp(-r * 4.5) + 0.16 * exp(-r * 3.2);
             I *= 1.0 - smoothstep(0.75, 1.0, r);
         }
         I *= vPar.y;
         if (I < 0.004) discard;
-        gl_FragColor = vec4(flame(clamp(I * 0.55, 0.0, 1.0)) * min(I, 1.6) * vFog, 1.0);
+        gl_FragColor = vec4(flame(clamp(I * 0.7, 0.0, 1.0)) * min(I, 1.25) * vFog, 1.0);
         #include <tonemapping_fragment>
     }`;
 
@@ -195,16 +201,20 @@ export class GunFX {
                             this.quad(_p, fwd, 1, Math.max(0.9 * S, dist * 0.0024), I * 1.1, 1);
                         } else {
                             // the main tongue: mostly short, now and then long; and the burst round the port
-                            const len = S * (0.45 + 1.25 * Math.random() * Math.random() + (look.rotary ? 0.25 : 0.5) * Math.random());
+                            const len = S * (0.45 + Math.random() * Math.random() + 0.3 * Math.random());
                             _d.copy(fwd).addScaledVector(_o, rnd(0, 0.07)).normalize();
-                            this.quad(_p, _d, len, S * rnd(0.26, 0.42), I, 0);
+                            // (a single barrel's shot is a fatter ball of fire than a Gatling's run of small ones)
+                            this.quad(_p, _d, len, S * rnd(0.26, 0.42) * (look.rotary ? 1 : 1.4), I, 0);
                             this.quad(_p, fwd, 1, S * rnd(0.5, 0.78), I * rnd(0.7, 1), 1);
                             if (!low && dist < NEAR) {
                                 // a second, thinner tongue off the axis (a rotary gun's next barrel, gas past a
                                 // muzzle brake), and for the big single-barrel guns a short fat one at the port
                                 _d.copy(fwd).addScaledVector(_o, rnd(0.1, 0.4)).addScaledVector(_q.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)), 0.12).normalize();
                                 this.quad(_p, _d, len * rnd(0.3, 0.7), S * rnd(0.16, 0.3), I * rnd(0.5, 0.9), 0);
-                                if (!look.rotary || look.cal >= 30) this.quad(_p, fwd, S * rnd(0.3, 0.55), S * rnd(0.5, 0.75), I * 0.8, 0);
+                                if (!look.rotary || look.cal >= 30) {
+                                    _d.copy(fwd).addScaledVector(_q.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)), 0.1).normalize();
+                                    this.quad(_p, _d, S * rnd(0.25, 0.45), S * rnd(0.4, 0.6), I * 0.7, 0);
+                                }
                                 // burning grains ahead in a narrow cone
                                 if (fx.sparks && Math.random() < look.sparks) {
                                     const sk = 0.45 + 0.55 * night;
@@ -224,18 +234,21 @@ export class GunFX {
                         const near = dist < NEAR;
                         const g = look.gas;
                         const step = speed * dt;
-                        let n = Math.min(near ? maxPuffs : 1, Math.max(1, Math.ceil(step / (0.9 * g))));
+                        // (a puff every 0.6 puff-widths of the path, so the ribbon has no beads in it; the big guns'
+                        // clouds are built of more, thinner puffs)
+                        let n = Math.min(near ? maxPuffs : 1, Math.max(g > 1.5 ? 3 : 1, Math.ceil(step / (0.6 * g))));
                         // (a parked or slow jet makes a cloud: no need for more than a puff every other frame)
                         if (slow > 0.9 && Math.random() < 0.5) n = 0;
-                        const a0 = (near ? 0.3 : 0.42) * (0.75 + 0.25 * slow) * Math.min(1, 0.55 + 0.45 * step / (n || 1) / (0.9 * g));
+                        const a0 = (near ? 0.5 : 0.6) * (g > 1.5 ? 0.6 : 1) * (0.8 + 0.2 * slow) * Math.min(1, 0.5 + 0.5 * step / (n || 1) / (0.6 * g));
                         for (let i = 0; i < n; i++) {
                             const back = (i + Math.random()) / n;
                             _q.copy(_p).addScaledVector(ac.vel, -back * dt).addScaledVector(_o, 0.08 * g);
                             _v.copy(ac.vel).multiplyScalar(look.carry).addScaledVector(fwd, look.push * rnd(0.5, 1.2)).addScaledVector(_o, rnd(0.5, 3.5) * g);
                             _v.x += rnd(-1.5, 1.5) * g; _v.y += rnd(-1, 1.8) * g; _v.z += rnd(-1.5, 1.5) * g;
                             const life = rnd(0.42, 0.7) * (1 + 4.5 * slow) * Math.sqrt(g);
-                            const s0 = rnd(0.2, 0.34) * g, s1 = s0 * rnd(4.5, 7) * (1 + 0.6 * slow);
-                            fx.smoke.emit(_q, _v, life, s0, s1, GAS0, GAS1, a0, 0, look.drag, 0.5 * slow, 0, 0.5, 1.4);
+                            // (thin at speed: the air draws it out before it can spread; slow, it billows)
+                            const s0 = rnd(0.28, 0.46) * g * rnd(0.7, 1.3), s1 = s0 * rnd(2.6, 4.2) * (1 + 1.2 * slow);
+                            fx.smoke.emit(_q, _v, life, s0, s1, GAS0, GAS1, a0, 0, look.drag, 0.5 * slow, 0, 0.5, 1.4, 0, 0.09);
                             st.puffs++;
                         }
                     }
