@@ -11,7 +11,10 @@ const THREE = await import('three');
 const P = await src('netproto.js');
 const { InterpBuffer, ClockSync, MODE, slerp } = await src('netinterp.js');
 const { NetLink } = await src('netlink.js');
-const { Multiplayer, SPAWN_SAFE, RESPAWN_DELAY, LIMITS } = await src('multiplayer.js');
+const { Multiplayer, SPAWN_SAFE, RESPAWN_DELAY, LIMITS, EJECT_CREDIT, WRECK_MAX } = await src('multiplayer.js');
+const { Bridge } = await src('bridges.js');
+const { isEnemySeat } = await src('pilot.js');
+const { Career } = await src('career.js');
 const { Aircraft } = await src('aircraft.js');
 const { Pilot } = await src('ai.js');
 const { Weapons } = await src('weapons.js');
@@ -278,8 +281,11 @@ class Hub {
 const clock = { t: 100 };
 
 // A small town on flat open land, the same records on every client (as towns.js builds the real ones, in the same
-// order): 7 × 7 houses 30 m apart, a tower block 200 m east, an airbase hangar 200 m west (not a town building)
+// order): 7 × 7 houses 30 m apart, a tower block 200 m east, a hangar 200 m west that is solid but no airbase's (the
+// war's shelters and the like: never destructible here); an airbase's hangar (airbase.js solid(): in Airbases.solids)
+// 600 m north, and a bridge 600 m south
 const TOWN = { x: -12000, z: -20000 };
+Bridge.roadMaterial = new THREE.MeshBasicMaterial();
 function makeTown() {
     const bl = new Buildings({ add() {} });
     for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) {
@@ -288,8 +294,27 @@ function makeTown() {
     }
     bl.add({ x: TOWN.x + 200, z: TOWN.z, y: terrainHeight(TOWN.x + 200, TOWN.z), w: 20, d: 20, ht: 60, yaw: 0, kind: 'tower' });
     bl.add({ x: TOWN.x - 200, z: TOWN.z, y: terrainHeight(TOWN.x - 200, TOWN.z), w: 40, d: 30, ht: 12, yaw: 0, kind: 'hangar' });
+    const solid = bl.add({ x: TOWN.x, z: TOWN.z - 600, y: terrainHeight(TOWN.x, TOWN.z - 600), w: 40, d: 30, ht: 12, yaw: 0, kind: 'hangar' });
     bl.index();
-    return bl;
+    const by = Math.max(terrainHeight(TOWN.x, TOWN.z + 600), 0) + 10;
+    const bridge = new Bridge(new THREE.Vector3(TOWN.x - 150, by, TOWN.z + 600), new THREE.Vector3(TOWN.x + 150, by, TOWN.z + 600), 0);
+    return { bl, solid, bridge };
+}
+// the game's ejection seats as far as multiplayer needs them (damage.js eject: a seat that leaves the jet, 'eject')
+function fakeWreckage(g) {
+    const w = {
+        seats: [],
+        eject(ac) {
+            if (ac.ejected) return null;
+            ac.ejected = true;
+            const s = { root: { position: ac.pos.clone() }, owner: ac, vel: ac.vel.clone(), landed: false, deployed: false };
+            w.seats.push(s); ac.ejectSeat = s;
+            g.events.emit('eject', ac, { seat: s });
+            return s;
+        },
+    };
+    const rest = noop();
+    return new Proxy(w, { get: (t, k) => (k in t ? t[k] : rest[k]) });
 }
 const groundAt = (x, z) => { const h = terrainHeight(x, z); return { h: Math.max(h, 0), water: h < -0.5, ship: null, bridge: false, runway: null }; };
 const quietTraffic = () => ({ blast() {}, nearAny: () => false, hitAt: () => false });
@@ -299,7 +324,7 @@ const quietTraffic = () => ({ blast() {}, nearAny: () => false, hitAt: () => fal
 function makeGame(hub, hello, { at = [0, 3000, 0], heading = 0, town = false } = {}) {
     const g = {
         scene: { add() {}, remove() {} }, events: new Events(), settings: { fuel: false, controlMode: 'keyboard' },
-        audio: noop(), effects: noop(), wreckage: noop(), world: { weather: null, towns: town ? { buildings: makeTown(), bridges: [], traffic: quietTraffic() } : null }, wind: null,
+        audio: noop(), effects: noop(), world: { weather: null, towns: null }, wind: null,
         camera: { position: new THREE.Vector3() }, input: { down: () => false, consumeMouse() {}, lock() {}, unlock() {} },
         time: 0, state: 'playing', deathT: 0, aircraft: [], player: null, pilotMode: null, ground: null, lockTarget: null,
         difficulty: { skill: 0.6, dmgTaken: 1, enemyMissileRate: 0.7 }, feed: [], banners: [], kills: 0, score: 0,
@@ -307,11 +332,21 @@ function makeGame(hub, hello, { at = [0, 3000, 0], heading = 0, town = false } =
         surfaceAt: town ? groundAt : () => ({ h: -1e6 }), startPoint: () => 'air', atFriendlyPad: () => false,
         aimDir: new THREE.Vector3(), camQuat: new THREE.Quaternion(), camPos: new THREE.Vector3(),
     };
+    g.wreckage = fakeWreckage(g);
+    if (town) {
+        const T = makeTown();
+        g.world.towns = { buildings: T.bl, bridges: [T.bridge], traffic: quietTraffic() };
+        g.world.airbases = { solids: [T.solid] };
+        g.ground = { targets: [T.bridge] };
+        T.bridge.game = g;
+    }
     g.weapons = new Weapons(g);
     g.spawnPlayer = () => { const p = g.player = new Aircraft(g, hello.ac, { team: 'blue', isPlayer: true, name: 'X' }); g.aircraft.push(p); return p; };
-    g.respawnPlayer = () => { const old = g.player; old.isPlayer = false; old.abandoned = true; if (old.alive) { old.alive = false; old.explode(false); } g.spawnPlayer(); g.state = 'playing'; g.deathT = 0; };
-    // (the game's own 'killed' handler, as far as multiplayer needs it)
+    g.respawnPlayer = () => { const old = g.player; if (old) { old.isPlayer = false; old.abandoned = true; if (old.alive) { old.alive = false; old.explode(false); } } g.spawnPlayer(); g.state = 'playing'; g.deathT = 0; };
+    // (the game's own 'killed' and 'eject' handlers and J J, as far as multiplayer needs them)
     g.events.on('killed', (ac) => { if (ac.isPlayer) { g.state = 'dead'; g.deathT = 0; } });
+    g.events.on('eject', (ac, { seat }) => { if (ac.isPlayer && g.mp.ejected(ac, seat)) return; if (ac.isPlayer) g.onFoot = true; });
+    g.ejectPlayer = () => { const p = g.player; if (!p || !p.alive) return; g.wreckage.eject(p); p.abandoned = true; p.controls.pitch = p.controls.roll = p.controls.yaw = 0; };
     g.mp = new Multiplayer(g);
     g.mp.clockFn = () => clock.t;
     hub.join(g.mp, hello);
@@ -1187,7 +1222,7 @@ describe('multiplayer: outside the mode', () => {
         assert.equal(A.mp.onAction('pause'), true);
         assert.ok(!A.mp.menuOpen && shown === false);
         assert.equal(A.mp.onAction('photo'), true, 'photo mode is refused');
-        assert.equal(A.mp.onAction('eject'), true, 'so is ejecting');
+        assert.equal(A.mp.onAction('eject'), false, 'ejecting is the game\'s own (J J: multiplayer.js ejected)');
         // a touch screen's SCORE button (no Tab key there): the scoreboard up, and down again
         let drawn = 0;
         const ctx = new Proxy({}, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' && /^(fill|stroke)(Rect|Text)$/.test(k) ? () => { drawn++; } : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
@@ -1199,7 +1234,7 @@ describe('multiplayer: outside the mode', () => {
         A.mp.onAction('scores');
         drawn = 0; A.mp.drawHud(ctx, { w: 1280, h: 720 });
         assert.ok(!A.mp.board && drawn === idle, 'and gone');
-        assert.ok(A.feed.some(f => /PHOTO/.test(f)) && A.feed.some(f => /EJECT/.test(f)));
+        assert.ok(A.feed.some(f => /PHOTO/.test(f)));
     });
 });
 
@@ -1550,5 +1585,292 @@ describe('multiplayer: a peer is not trusted', () => {
         const fromB = hub.events('sync').filter(([from]) => from === b).length;
         for (let i = 0; i < 50; i++) forge(B, c, ['sync', 0]);
         same(hub.events('sync').filter(([from]) => from === b).length, fromB, 'B isn\'t the host');
+    });
+});
+
+// ═════════════ Protocol 3: airbase buildings and bridges, damage for a newcomer ═════════════
+describe('multiplayer: airbase buildings and bridges, the same for everyone', () => {
+    after(() => { WORLD_BUILDINGS.current = null; });
+    const solidOf = (g) => g.world.airbases.solids[0], bridgeOf = (g) => g.world.towns.bridges[0];
+    // bombs from g on (x, top, z), one at a time, until down() (at most n)
+    const bombUntil = (S, g, at, down, n = 4) => { for (let k = 0; k < n && !down(); k++) { drop(g, 'bomb', at.x, at.y + 300, at.z); run([S.A, S.B], 9, () => level(S.A, S.B)); } };
+
+    test('the list: the towns\' buildings, then the airbases\' (airbase.js\'s own list); another solid is not in it; the bridges', () => {
+        const { A, B } = overTown();
+        const net = A.mp.net;
+        assert.equal(net.towns, 50);
+        assert.equal(net.list.length, 51);
+        same(net.list[50], solidOf(A), 'the airbase\'s hangar last');
+        assert.ok(!net.index.has(blOf(A).list[50]), 'the hangar that is no airbase\'s is not in it (indestructible here, as before)');
+        assert.equal(net.bridges.length, 1);
+        assert.equal(net.digest, B.mp.net.digest); assert.equal(net.brDigest, B.mp.net.brDigest);
+    });
+
+    test('A brings down an airbase hangar and a bridge: down on B too (the same span), and on a newcomer as ruins', () => {
+        const S = overTown(), { hub, A, B } = S;
+        const h = solidOf(A), br = bridgeOf(A), brB = bridgeOf(B);
+        bombUntil(S, A, { x: h.x, y: h.top, z: h.z }, () => !h.alive);
+        bombUntil(S, A, br.pos, () => !br.alive);
+        run([A, B], 1.5, () => level(A, B));
+        assert.ok(!h.alive && !solidOf(B).alive, 'the hangar is down on A and on B');
+        assert.ok(!br.alive && !brB.alive, 'the bridge is down on A and on B');
+        assert.deepEqual(brB.fallen, br.fallen, 'the same span fell on B: ' + br.fallen.map(f => (f ? 'X' : '-')).join(''));
+        assert.ok(br.fallen.some(f => f) && br.fallen.some(f => !f));
+        assert.ok(hub.events('brg').length === 1 && hub.events('brg')[0][0] === S.a, 'A told the room once');
+        assert.deepEqual(downOf(B), downOf(A));
+        assert.equal(B.feed.filter(x => /BRIDGE|HANGAR|DESTROYED/.test(x)).length + A.feed.filter(x => /BRIDGE|HANGAR|DESTROYED/.test(x)).length, 0, 'scenery: no feed lines');
+        assert.equal(A.score, 0, 'and no score');
+        // a newcomer: both as ruins at once (no collapse, the span gone without a fall)
+        const C = makeGame(hub, { name: 'GHOST', team: 'blue', ac: 'f14' }, { at: [TOWN.x + 4000, 3000, TOWN.z], town: true });
+        const brC = bridgeOf(C);
+        assert.ok(!solidOf(C).alive && blOf(C).collapsing.length === 0, 'the hangar is a ruin on C');
+        assert.ok(!brC.alive && brC.falling.length === 0 && brC.burnT === 0, 'the bridge is down on C, nothing falling or burning');
+        assert.deepEqual(brC.fallen, br.fallen, 'with the same span gone');
+        assert.deepEqual(C.mp.net.bridgesDown(), [0]);
+    });
+
+    test('a newcomer gets the damage too: a building and a bridge a hit or two from falling are so for him', () => {
+        const S = overTown(), { hub, A } = S;
+        const t = blOf(A).list[49], br = bridgeOf(A);
+        drop(A, 'bomb', t.x, t.top + 200, t.z);
+        drop(A, 'bomb', br.pos.x + 40, br.pos.y + 300, br.pos.z + 14); // (beside the deck: a near miss)
+        run([A, S.B], 9, () => level(A, S.B));
+        assert.ok(t.alive && t.hp < t.maxHp * 0.9, 'the tower is hurt: ' + t.hp.toFixed(0) + ' / ' + t.maxHp);
+        assert.ok(br.alive && br.hp < br.maxHealth, 'the bridge is hurt: ' + br.hp.toFixed(0) + ' / ' + br.maxHealth);
+        // and a house badly enough to smoke
+        const house = blOf(A).list[3];
+        A.world.towns.buildings.damage(house, house.maxHp * 0.7, A, null);
+        assert.ok(house.alive && house.hp < house.maxHp * 0.5);
+        const C = makeGame(hub, { name: 'GHOST', team: 'blue', ac: 'f14' }, { at: [TOWN.x + 4000, 3000, TOWN.z], town: true });
+        const tC = blOf(C).list[49], hC = blOf(C).list[3], brC = bridgeOf(C);
+        for (const [x, y] of [[t, tC], [house, hC]]) assert.ok(y.hp >= x.hp && y.hp - x.hp <= x.maxHp / 255 + 1e-6, `as damaged on C: ${y.hp.toFixed(1)} / ${x.hp.toFixed(1)} of ${x.maxHp}`);
+        assert.ok(brC.hp >= br.hp && brC.hp - br.hp <= br.maxHealth / 255 + 1e-6, `the bridge: ${brC.hp.toFixed(1)} / ${br.hp.toFixed(1)}`);
+        assert.ok(blOf(C).smoking.some(q => q.b === hC), 'past half: smoking on C as on A');
+        assert.equal(blOf(C).list.filter(b => b.hp < b.maxHp).length, blOf(A).list.filter(b => b.hp < b.maxHp && b.alive).length, 'nothing else hurt');
+        // in order: the damage, the bridges, then the bitset (whose last part ends C's wait)
+        const ans = hub.events('sync').filter(([from, m]) => from === S.a && m.to === C.mp.me.id).map(([, m]) => m.e[1]);
+        assert.deepEqual(ans, [3, 2, 1]);
+        assert.equal(C.mp.net.want, null);
+    });
+
+    test('a bridge hurt by a peer\'s bomb is hurt here too, but only its owner\'s word brings it down', () => {
+        const S = overTown(), { A, B } = S;
+        const br = bridgeOf(A), brB = bridgeOf(B);
+        drop(B, 'bomb', brB.pos.x, brB.pos.y + 300, brB.pos.z);
+        run([A, B], 9, () => level(A, B));
+        assert.ok(br.alive && br.hp < br.maxHealth, 'B\'s bomb hurt A\'s copy: ' + br.hp.toFixed(0));
+        for (let k = 0; k < 3 && brB.alive; k++) { drop(B, 'bomb', brB.pos.x, brB.pos.y + 300, brB.pos.z); run([A, B], 9, () => level(A, B)); }
+        run([A, B], 1.5, () => level(A, B));
+        assert.ok(!brB.alive && !br.alive, 'down on B by its own bombs, and on A on B\'s word');
+        assert.deepEqual(br.fallen, brB.fallen);
+    });
+});
+
+// ═════════════ Ejecting ═════════════
+describe('multiplayer: ejecting', () => {
+    test('B, hit by A, ejects: A sees the seat leave (not a target); the empty jet flies on and goes in, A\'s kill; B has a new jet meanwhile', () => {
+        const S = pair(), { hub, A, B, a, b } = S;
+        fire(S, 0.6);
+        assert.ok(B.player.alive && B.player.health < B.player.maxHealth, 'A hurt B');
+        const jet = B.player, pb = puppetOf(A, b), stale = hub.sent.filter(([from, m]) => from === b && m.t === 's').pop()[1];
+        B.ejectPlayer();
+        assert.equal(hub.events('eject').length, 1);
+        assert.equal(B.state, 'dead'); assert.ok(!B.onFoot, 'no walking about in multiplayer');
+        assert.ok(jet.alive && jet.abandoned && !jet.isPlayer, 'the jet flies on without him');
+        same(B.mp.byN.get(P.WRECK_N), jet);
+        assert.ok(B.wreckage.seats[0].safe && !isEnemySeat(B.wreckage.seats[0]));
+        // on A: the seat leaves the puppet, which is the empty jet now
+        const seat = A.wreckage.seats.find(s => s.owner === pb);
+        assert.ok(seat && seat.safe && !isEnemySeat(seat), 'A draws the seat and chute, and they are nobody\'s target');
+        same(puppetOf(A, b, P.WRECK_N), pb); same(puppetOf(A, b), null);
+        assert.ok(A.feed.includes('MAVERICK EJECTED') && B.feed.includes('MAVERICK EJECTED'));
+        A.mp.onMessage({ t: 's', s: [[b, stale.c + 1, stale.e]] }); // (a snapshot of it still in the post, as number 0)
+        same(puppetOf(A, b), null, 'it doesn\'t come back as B\'s jet');
+        run([A, B], 0.3);
+        assert.ok(/EJECTED/.test(pb.callsign) && pb.alive && pb.pos.distanceTo(jet.pos) < jet.speed * 0.3 + 2, 'it flies on, on A as on B: ' + pb.callsign);
+        // B's new jet after the usual wait, while the empty one is still in the air
+        run([A, B], RESPAWN_DELAY + 0.2);
+        assert.ok(B.player !== jet && B.player.alive && B.state === 'playing' && B.mp.life === 2);
+        const nb = puppetOf(A, b);
+        assert.ok(nb && nb !== pb && nb.puppet.life === 2, 'A sees B\'s new jet');
+        assert.ok(jet.alive && pb.alive && A.aircraft.includes(pb), 'and the empty one still flying');
+        assert.ok(jet.pos.y < 3000 - 150, 'nose down: ' + jet.pos.y.toFixed(0) + ' m');
+        // it goes in (here, over a world with no ground, when it has flown its longest)
+        run([A, B], WRECK_MAX);
+        assert.ok(jet.exploded, 'gone in');
+        assert.ok(!A.aircraft.includes(pb), 'and gone from A\'s sky');
+        assert.equal(hub.events('die').length, 1);
+        assert.deepEqual(hub.events('die')[0][1].e.slice(0, 4), ['die', P.WRECK_N, 1, P.eid(a, 0)], 'the kill is A\'s, who hurt it before he left it');
+        assert.equal(A.mp.kills, 1); assert.equal(B.mp.deaths, 1); assert.equal(B.mp.kills, 0);
+        for (const g of [A, B]) assert.ok(g.feed.some(f => f.startsWith('VIPER SHOT DOWN MAVERICK')), g.feed.join(' | '));
+        run([A, B], 0.3);
+        assert.deepEqual(A.mp.scoreRows().map(r => [r.name, r.kills, r.deaths]), B.mp.scoreRows().map(r => [r.name, r.kills, r.deaths]), 'the scoreboards agree');
+        assert.ok(B.player.alive && puppetOf(A, b).alive, 'B flies on in its new jet');
+    });
+
+    test('ejecting unhurt is a plain loss; over real ground the empty jet flies into it', () => {
+        const S = overTown(), { hub, A, B, b } = S;
+        const jet = B.player;
+        B.ejectPlayer();
+        run([A, B], WRECK_MAX + 1, () => level(A));
+        assert.ok(jet.exploded);
+        const boom = hub.events('boom').find(([from, m]) => from === b && m.e[1] === P.WRECK_N);
+        assert.ok(boom, 'it blew up, and B said where');
+        console.log(`    the empty jet went in ${boom[1].e[3] ? 'on the ground' : 'in the air (its time was up)'}`);
+        assert.equal(A.mp.kills + B.mp.kills, 0); assert.equal(B.mp.deaths, 1);
+        for (const g of [A, B]) assert.ok(g.feed.includes('MAVERICK\'S EMPTY JET WENT IN'), g.feed.join(' | '));
+    });
+
+    test('the host ejects and leaves with the AI bandits on: its empty jet is nobody\'s bandit; the guest flies no more than it had', () => {
+        const S = pair(), { hub, A, B, a } = S;
+        A.mp.toggleBandits();
+        A.ejectPlayer();
+        run([A, B], 0.3);
+        assert.ok(puppetOf(B, a, P.WRECK_N), 'B has A\'s empty jet');
+        hub.leave(a);
+        assert.ok(B.mp.isHost);
+        assert.equal([...B.mp.locals.values()].filter(e => e.n > 0).length, 0, 'not taken over as a bandit');
+        run([B], 0.5);
+        assert.ok(!B.aircraft.some(x => x.abandoned && !x.puppet), 'and gone with its owner');
+    });
+
+    test('single player: ejecting is the game\'s own (on foot), as before', () => {
+        const hub = new Hub();
+        const A = makeGame(hub, { name: 'VIPER', team: 'blue', ac: 'f16' });
+        A.mp.clear(); A.mp.start('freeflight', {});
+        A.ejectPlayer();
+        assert.ok(A.onFoot && A.state === 'playing', 'the game\'s own ejection: out and on foot');
+        assert.ok(!A.wreckage.seats[0].safe && hub.events('eject').length === 0);
+    });
+});
+
+// ═════════════ The X-100 and the career ═════════════
+describe('multiplayer: the X-100 stays home; career XP', () => {
+    test('the X-100 is not flown here: the hangar picks the F-22 instead', () => {
+        assert.ok(P.mpBanned('x100') && !P.mpBanned('f22') && !P.mpBanned('constructor') && !P.mpBanned(undefined));
+        assert.equal(P.mpAircraft('x100'), 'f22'); assert.equal(P.mpAircraft('f16'), 'f16');
+    });
+
+    test('career: another player shot down is no XP and no career kill; an AI bandit pays what it does in single player', () => {
+        const S = pair(), { A, B } = S;
+        const career = new Career();
+        career.attach(A); career.startSortie();
+        B.player.health = 12;
+        fire(S, 1.2);
+        assert.equal(A.mp.kills, 1, 'on the room\'s scoreboard');
+        assert.equal(A.score, 0, 'no score');
+        assert.equal(career.data.kills, 0, 'no career kill');
+        assert.ok(!career.data.medals.first_blood, 'no medal');
+        assert.equal(career.finishSortie({ score: A.score }).xp, 0, 'no XP');
+        // the host's AI bandit, shot down by a guest
+        const ai = new Aircraft(A, 'mig29', { team: 'red' });
+        ai.spawnAir(new THREE.Vector3(0, 3000, -3000), 0, 0.6);
+        new Pilot(A, ai, 0.5);
+        A.aircraft.push(ai);
+        const C = makeGame(S.hub, { name: 'GHOST', team: 'blue', ac: 'f14' }, { at: [0, 3000, 500] });
+        const cc = new Career();
+        cc.attach(C); cc.startSortie();
+        run([A, B, C], 0.6); unsafe(C);
+        puppetOf(C, S.a, 1).damage(ai.health + 50, C.player, 'missile');
+        assert.equal(C.mp.kills, 1);
+        assert.equal(C.score, 150, 'as in single player: 100 + its pilot\'s skill (0.5) × 100');
+        assert.equal(cc.data.kills, 1, 'a career kill');
+        assert.equal(cc.finishSortie({ score: C.score }).xp, 150);
+    });
+});
+
+// ═════════════ A peer is not trusted (protocol 3) ═════════════
+describe('multiplayer: a peer is not trusted (bridges, airbases, damage, ejecting, the X-100)', () => {
+    after(() => { WORLD_BUILDINGS.current = null; });
+    function trio(town = false, acB = 'f15') {
+        const hub = new Hub();
+        const A = makeGame(hub, { name: 'VIPER', team: 'blue', ac: 'f16' }, { at: [0, 3000, 0], town });
+        const B = makeGame(hub, { name: 'MAVERICK', team: 'red', ac: acB }, { at: [0, 3000, -300], town });
+        const C = makeGame(hub, { name: 'GHOST', team: 'blue', ac: 'f14' }, { at: [3000, 3500, 2000], town });
+        run([A, B, C], 0.6); unsafe(A, B, C); run([A, B, C], 0.2);
+        return { hub, A, B, C, a: A.mp.me.id, b: B.mp.me.id, c: C.mp.me.id };
+    }
+    const forge = (to, from, e) => { assert.ok(relay.validEvent({ t: 'e', e }), 'the relay would pass it: ' + JSON.stringify(e)); to.mp.onMessage({ t: 'e', f: from, e }); };
+    const stateClock = () => Math.round(clock.t * 1e4) / 10;
+    const row = (n, life, x, y, z) => P.encodeEntity({ n, life, pos: { x, y, z }, quat: { x: 0, y: 0, z: 0, w: 1 }, vel: { x: 0, y: 0, z: -200 }, throttle: 0.8, flags: P.FLAG.ALIVE, health: 100, g: 1 });
+
+    test('a bridge on the wire must be one of ours with the right check; where it broke is clamped; a flood is one entry a bridge', () => {
+        const { C, b } = trio(true);
+        const net = C.mp.net, br = net.bridges[0], ok = P.bridgeEntry(0, br);
+        for (const e of [['brg', stateClock(), 256 + P.bridgeCheck(br), 10], ['brg', stateClock(), ok ^ 1, 10], ['brg', stateClock(), ok + 0.5, 10], ['brg', stateClock(), -256, 10],
+            ['brg', stateClock(), 'x', 10], ['brg', stateClock(), 1e12, 10], ['brg', stateClock(), ok]]) forge(C, b, e);
+        run([C], 1.2);
+        assert.ok(br.alive, 'none of that is a bridge of ours');
+        for (let k = 0; k < 1000; k++) forge(C, b, ['brg', stateClock(), ok, 1e9, ok, -5]);
+        assert.ok(net.dueBr.size <= 1, 'one entry: ' + net.dueBr.size);
+        run([C], 1.2);
+        assert.ok(!br.alive, 'it came down (it is a real bridge)');
+        const mid = Math.floor(br.len / 2 / br.segLen);
+        assert.ok(br.fallen[mid], 'where it broke is clamped to the bridge: the middle');
+    });
+
+    test('a peer\'s blast never brings a bridge or an airbase building down, however big', () => {
+        const { C } = trio(true);
+        const net = C.mp.net, br = net.bridges[0], h = net.list[net.list.length - 1];
+        for (let k = 0; k < 20; k++) { net.blast(br.pos, 320, 3400 * 4, WEAPONS.moab, 'bomb'); net.blast(new THREE.Vector3(h.x, h.y, h.z), 320, 3400 * 4, WEAPONS.moab, 'bomb'); }
+        assert.ok(br.alive && br.hp >= 1 && br.hp < br.maxHealth && h.alive && h.hp >= 1 && h.hp < h.maxHp, 'hurt to the last hit point, never down');
+        same(net.outBr.length, 0); same(net.out.length, 0, 'and C tells nobody anything');
+    });
+
+    test('damage and bridges for a newcomer: only from the host, only when asked, only for our world; out-of-range values are skipped', () => {
+        const { hub, C, a, b } = trio(true);
+        const net = C.mp.net, n = net.list.length, br = net.bridges[0], house = net.list[5];
+        const dmg = (from, entries, count = n, dig = net.digest) => forge(C, from, ['sync', 3, 1, count, dig, ...entries]);
+        const brs = (from, pairs, count = 1, dig = net.brDigest) => forge(C, from, ['sync', 2, 1, count, dig, ...pairs]);
+        dmg(a, [5 * 256 + 10]); brs(a, [P.bridgeEntry(0, br), 50]);
+        assert.ok(house.hp === house.maxHp && br.alive, 'not unasked');
+        hub.hold = true; net.ask(); hub.queue.length = 0; hub.hold = false; // (asked; the host's own answer lost on the way)
+        dmg(b, [5 * 256 + 10]); brs(b, [P.bridgeEntry(0, br), 50]);
+        assert.ok(house.hp === house.maxHp && br.alive, 'not from a peer who isn\'t the host');
+        dmg(a, [5 * 256 + 10], n + 1); dmg(a, [5 * 256 + 10], n, net.digest ^ 1); brs(a, [P.bridgeEntry(0, br), 50], 2); brs(a, [P.bridgeEntry(0, br), 50], 1, net.brDigest ^ 1);
+        assert.ok(house.hp === house.maxHp && br.alive, 'not for another world');
+        dmg(a, [5 * 256, 5 * 256 + 255, n * 256 + 10, -1, 5 * 256 + 10.5, 'x']); brs(a, [P.bridgeEntry(0, br) ^ 1, 50, P.bridgeEntry(0, br), -255, P.bridgeEntry(0, br), 'x']);
+        assert.ok(net.list.every(x => x.hp === x.maxHp) && br.alive && br.hp === br.maxHealth, 'nothing out of range');
+        dmg(a, [5 * 256 + 51]); brs(a, [P.bridgeEntry(0, br), -128]);
+        assert.ok(Math.abs(house.hp - house.maxHp * 51 / 255) < 1e-6 && Math.abs(br.hp - br.maxHealth * 128 / 255) < 1e-6, 'the host\'s, asked for: taken');
+        dmg(a, [5 * 256 + 200]);
+        assert.ok(Math.abs(house.hp - house.maxHp * 51 / 255) < 1e-6, 'never made more whole');
+    });
+
+    test('an empty jet: only after its pilot said he ejected, one a peer; the seats are few; the wreck\'s number is no AI\'s', () => {
+        const { C, b, a } = trio();
+        const peer = C.mp.peers.get(b), pb = puppetOf(C, b);
+        // rows under the wreck's number from a peer that never ejected (not the host): nothing is built
+        C.mp.onMessage({ t: 's', s: [[b, stateClock(), [row(P.WRECK_N, 1, 0, 3000, -900)]]] });
+        same(puppetOf(C, b, P.WRECK_N), null);
+        // the host can't describe an AI under it either
+        forge(C, a, ['ai', P.WRECK_N, 'mig29', 1, '', 100, 60, 0]);
+        assert.ok(!C.mp.peers.get(a).desc.has(P.WRECK_N));
+        // an eject for an airframe that isn't the one we have, rubbish: nothing
+        for (const e of [['eject', 2], ['eject', 0], ['eject', -1], ['eject', 'x'], ['eject']]) forge(C, b, e);
+        same(puppetOf(C, b), pb); same(C.wreckage.seats.length, 0);
+        // the real one, repeated: one empty jet, one seat
+        for (let k = 0; k < 50; k++) forge(C, b, ['eject', 1]);
+        same(puppetOf(C, b, P.WRECK_N), pb); same(C.wreckage.seats.length, 1);
+        // a peer that keeps making airframes and ejecting from them: one empty jet at a time, a couple of seats at its pace
+        for (let life = 2; life < 40; life++) {
+            clock.t += 1.1;
+            C.mp.onMessage({ t: 's', s: [[b, stateClock(), [row(0, life, 0, 3000, -300)]]] });
+            forge(C, b, ['eject', life]);
+        }
+        assert.ok(peer.ents.size <= 2 && [...peer.ents.keys()].every(n => n === 0 || n === P.WRECK_N), 'one empty jet: ' + [...peer.ents.keys()].join(','));
+        assert.ok(C.wreckage.seats.length <= 1 + 2 + 38 * 1.1 * 0.2 + 1, 'seats at a peer\'s pace: ' + C.wreckage.seats.length);
+        assert.ok(C.mp.seats.filter(s => s.peer === peer).length <= 2, 'and never more than two of its at once');
+    });
+
+    test('a pilot flying the X-100 anyway: drawn as what it says, but its hits are not believed', () => {
+        const { A, b } = trio(false, 'x100');
+        assert.ok(A.mp.peers.get(b).banned);
+        assert.equal(puppetOf(A, b).type, 'x100');
+        const hp = A.player.health;
+        forge(A, b, ['hit', 0, A.mp.life, 200, 0, 0]);
+        forge(A, b, ['hit', 0, A.mp.life, 5000, 1, 0]);
+        assert.equal(A.player.health, hp, 'no claim of it is applied');
+        assert.ok(A.player.alive);
     });
 });

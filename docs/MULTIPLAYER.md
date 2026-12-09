@@ -3,8 +3,8 @@
 Friends open the page, pick **MULTIPLAYER**, type a callsign and a room code (or leave it empty for the public room),
 choose a side, and fly in the same world: they see each other's jets, can dogfight each other with guns and missiles,
 see kills in the feed and on a scoreboard, and get a new jet a few seconds after being shot down. Bombs and rockets fly
-and go off on everyone's screen, and a town building one pilot knocks down is down for all of them. The host of a room
-can call in AI bandits for everyone to fight together.
+and go off on everyone's screen, and a building or a bridge one pilot knocks down is down for all of them. A pilot can
+eject: everyone sees the parachute. The host of a room can call in AI bandits for everyone to fight together.
 
 Single-player is untouched: nothing here opens a connection unless the MULTIPLAYER mode is launched.
 
@@ -12,7 +12,7 @@ Single-player is untouched: nothing here opens a connection unless the MULTIPLAY
 
 | | |
 |---|---|
-| Mode card | **MULTIPLAYER** in the menu. Callsign (letters, digits, space, `_`, `-`; 14 characters), room code (letters and digits, 8; empty = `PUBLIC`), side BLUE / RED. Every jet and paint scheme is unlocked. |
+| Mode card | **MULTIPLAYER** in the menu. Callsign (letters, digits, space, `_`, `-`; 14 characters), room code (letters and digits, 8; empty = `PUBLIC`), side BLUE / RED. Every jet and paint scheme is unlocked, except the **X-100 "Overkill"**: it isn't on the hangar's list while the mode is selected (a pilot who had it selected gets the F-22). |
 | Time, weather | Set by whoever opens a room; everyone who joins flies in that. |
 | Start | AIR, RWY (default) or TAXI. Blue flies from SKYWAR AIR BASE, red from the ENEMY AIR BASE 18 km north; each pilot has his own spot (two abreast down the runway, a row on the apron, line abreast in the air). |
 | Tab (hold) | Scoreboard: pilot, side, aircraft, kills, losses, ping; ★ marks the host. (T still cycles targets.) On a touch screen the **SCORE** button (shown in this mode only) puts it up and takes it down. |
@@ -20,8 +20,10 @@ Single-player is untouched: nothing here opens a connection unless the MULTIPLAY
 | Esc / P | The menu comes up, but **the world does not stop**: the jet holds its wings level and its height until you come back. |
 | Enter | Stopped on the ground somewhere that isn't one of your side's pads (or belly-landed): a new jet. |
 | Shot down | A new jet after 4 s, with 6 s of spawn protection (it ends when you open fire; the others see `· SAFE` on your name tag). |
-| Bombs, rockets | Everyone sees them leave your jet's pylons, fly and go off (fireball, mushroom cloud, crater, sound, shake). A town building that comes down on your screen comes down on everyone's, and stays down while the room lives; someone joining later finds the ruins. The airbases' hangars and towers, and the bridges, can't be destroyed here. |
-| Not there | Photo mode, ejecting and climbing out (nobody else would see the man), the carrier, wingmen, the Ready Room start. |
+| J J (eject) | Out of the jet: everyone sees the seat fire and the parachute come down (nobody can shoot at it); your camera watches it. The empty jet flies on (`· EJECTED` on its name tag), rolls into a steep spiral and goes in; if someone hurt it in the 15 s before you left it (or shoots it after), it is their kill, otherwise a plain loss. A new jet after 4 s, as after a shoot-down. No walking about afterwards (that is single-player's). |
+| Career | Shooting down another pilot gives no career XP, kill or medal: the room's scoreboard is the reward. The host's AI bandits pay what enemies pay in single player (100 + their pilot's skill × 100, +50 for a gun kill, +1500 for an ace). |
+| Bombs, rockets | Everyone sees them leave your jet's pylons, fly and go off (fireball, mushroom cloud, crater, sound, shake). A building (the towns', and the airbases' hangars, control towers, terminals, parked aircraft…) or a bridge's span that comes down on your screen comes down on everyone's, and stays down while the room lives; someone joining later finds the ruins, and what is damaged as damaged. |
+| Not there | Photo mode, climbing out and walking about (nobody else would see the man), the carrier, wingmen, the Ready Room start, craters in the runways. |
 
 Name tags are the HUD's ordinary target labels: every other player is an ordinary aircraft to the HUD, the radar, the
 tactical map, the lock and the missile seekers.
@@ -126,6 +128,22 @@ Measured:
   did. Wings shot off are mirrored (`part`).
 - **Respawn**: 4 s after being shot down, on the pilot's own spot, with 6 s of spawn protection (claims refused by the
   owner; shooters see `· SAFE` and don't send any).
+- **Ejecting** (J J; the game's own `ejectPlayer`, which hands over to `mp.ejected()` in the mode): the owner sends
+  `eject` (its jet's airframe) and moves that jet, alive, to entity number `WRECK_N` (4095; the host numbers its bandits
+  1 … 4094); its next jet takes number 0 after the usual 4 s while the empty one flies on, ours, in its snapshots under
+  `WRECK_N`, rolled past the vertical with the nose falling through into a steep spiral (from 3 km it is on the ground in
+  about 18 s), and is blown apart if it is still flying 30 s after (`WRECK_MAX`). Every other client moves its puppet to
+  `WRECK_N` (its snapshots still in the post under number 0 can't bring it back) and fires the single-player ejection
+  seat from it (damage.js `eject`: the seat, the man, the parachute opening and drifting down on the room's wind) — at
+  most 2 of one peer's and 8 in all at a time, 2 a peer saved up and one every 5 s; the seat is marked `safe`
+  (pilot.js `isEnemySeat` is false for it: no rounds, blasts, aircraft or buildings hurt it) and lands and goes as an AI
+  pilot's does (no walking). The empty jet is still an aircraft: it can be hit (claims as ever). When it goes in, its
+  owner's `die` names whoever hurt it last if that was at most 15 s (`EJECT_CREDIT`) before the pilot ejected, or after;
+  otherwise nobody ("MAVERICK'S EMPTY JET WENT IN"). The loss is counted then. One empty jet per pilot: ejecting again
+  while the last one still flies blows that one up first. A new host never takes it over as a bandit.
+- **No career XP from other players**: a kill line's score (`game.score`, which becomes the sortie's XP) is an AI
+  bandit's single-player bounty, nothing for another player; career.js counts no career kill or medal for a player's
+  aircraft. The room's scoreboard is the reward.
 
 ### Bombs and rockets (`src/netordnance.js`)
 Every kind weapons.js drops or fires unguided — the plain bomb, the cluster bomb, the bunker buster, the MOAB and the
@@ -156,37 +174,50 @@ the sea). An end further than 3 km from where we have the ghost is played where 
 blast that reaches someone's puppet is a claim to its owner, applied once; a ghost's burst never hurts an aircraft),
 buildings by the rule below.
 
-### Town buildings (`src/networld.js`)
+### Buildings and bridges (`src/networld.js`)
 Every client builds the same 5,917 town building records in the same order (towns.js; tests/towns.test.mjs pins a
-digest; tools/net/e2e.mjs fingerprints them on each page). A building is named on the wire by its place in that list,
-with a byte of its position (`index × 256 + check`): a client whose list differed would ignore it rather than knock the
-wrong one down.
+digest), then the airbases' structures (airbase.js `solid()`, kept in `Airbases.solids` in the order it built them:
+hangars, control towers, radars, terminals, parking garage, jet bridges, offices and barracks, gate booths, parked
+aircraft and helicopters), and the same bridges (towns.js roads); tools/net/e2e.mjs fingerprints them on each page. The
+list that can fall is the towns' records followed by the airbases'. Anything else that is solid — the war's hardened
+shelters, igloos and fuel farms (basestructures.js, bases.js: war and sandbox only), the JOC — is not in it and can't be
+hurt here. A building is named on the wire by its place in that list, with a byte of its position (`index × 256 +
+check`): a client whose list differed would ignore it rather than knock the wrong one down. A bridge likewise, by its
+place in the bridges' list with a byte of where it stands.
 
 - **Who decides**: as with aircraft, the shooter. Whoever's bomb, rocket, missile, cannon or crash brings a building down
   on his own screen tells the room (`bld`, with his clock); everyone else brings that one down too when their picture of
-  his world gets to that moment (the ghost's burst first: the building falls as the bomb hits). The outcome of
+  his world gets to that moment (the ghost's burst first: the building falls as the bomb hits). A bridge the same way
+  (`brg`, with where along it the span broke: bridges.js drops the stretch round that point, so it is the same span
+  everywhere; at most 2 bridges a frame, each rebuilds its stretch of merged deck). The outcome of
   buildings.js `explode` (which buildings are hit, by how much) has no dice in it — distance to the walls, radius,
   amount — but each client's own count of the damage to a building differs (cannon hits are the shooter's own, a
   newcomer starts with whole walls), so its count only decides what its own weapons bring down; the `bld` list is what
   makes everyone agree. (The collapse — topple or pancake, the rubble thrown — is each client's own dice.)
 - **Damage adds up**: a peer's blast (its bomb's, rocket's or missile's burst, by that weapon's own splash and damage
-  from our store table) still damages the buildings round it here, but never brings one down: the last blow leaves it at
-  1 hp, scorched and smoking. So two pilots' bombs on one tower add up on both screens, and the one whose bomb is the
+  from our store table) still damages the buildings and bridges round it here (a bridge as weapons.js's ground-target
+  splash hurts it: the weapon's own damage, by its kind), but never brings one down: the last blow leaves it at 1 hp, a
+  building scorched and smoking. So two pilots' bombs on one tower add up on both screens, and the one whose bomb is the
   last blow on his own count brings it down for everyone.
-- **A newcomer** (or a client back after a lost connection) asks the room's host (`sync`): the answer is a bitset of the
-  buildings down (and those said to have fallen and not yet drawn): 185 32-bit words in four parts (at most ~2 KB of
-  JSON in all, a few hundred bytes while little is down), with the list's length and
-  digest; the newcomer takes it only from the host, only while it is waiting for it (15 s), only for its very towns.
-  Those are ruins at once (buildings.js `ruin`: the burnt stub of wall and the heap, no collapse, dust or fire). If the
-  host leaves before answering, the newcomer asks the next one. Partial damage isn't sent: the standing ones are whole
-  for the newcomer.
+- **A newcomer** (or a client back after a lost connection) asks the room's host (`sync`). The answer, in this order:
+  the standing buildings that are damaged, the worst first, each as `index × 256 + what is left of it` (1 … 254 of 255;
+  59 a message, at most 16 messages: 944 buildings); the bridges down (with where each broke) or damaged; and a bitset of
+  the buildings down (and those said to have fallen and not yet drawn): ~195 32-bit words in four parts (a few hundred
+  bytes to ~2 KB of JSON each). Every part carries the list's length and digest; the newcomer takes them only from the
+  host, only while it is waiting for it (15 s; the bitset's last part ends the wait), only for its very towns and
+  bridges. What is down is a ruin at once (buildings.js `ruin`: the burnt stub of wall and the heap, no collapse, dust
+  or fire; a bridge's span is simply gone, no fall, blast or fire). What is damaged is as damaged (never more whole than
+  the newcomer already has it), scorched and smoking past half as buildings.js leaves it: a building two hits from
+  falling is two hits from falling for him too. If the host leaves before answering, the newcomer asks the next one.
 - **When they come back**: they stay down while the room lives (as long as anyone who saw them fall is in it, host
   migration included: every client has the same list down). A sortie flown from the menu starts with whole towns and
   asks again. What falls on a client while its connection is down is told when it is back.
 - **Scenery**: building destruction scores nothing in multiplayer and puts nothing on the feed (the kill lines must stay
   on it); the game's collateral penalty is single-player's.
-- **Not destructible here**: the airbases' structures (hangars, towers, shelters: other systems run them) and the
-  bridges (a downed span would need its own synchronising; they stay as they were).
+- **Not here**: craters in the runways and taxiways (bases.js's pavement craters, with their repair crews: each client
+  would dig its own at its own dice and pace, so they would differ). A bomb on a runway digs one on its owner's screen
+  only, as before protocol 3: a known asymmetry. Nor the war's hardened shelters, igloos, fuel farms and power plant
+  (bases.js runs them in war and sandbox only).
 
 ### AI bandits (co-op)
 The host presses N: the room's `ai` switch goes on (kept by the relay, so it survives the host). The host runs the
@@ -213,15 +244,12 @@ and requires them equal. What was found and done:
 | The home aircraft carrier | Steams on a random course: not in multiplayer (no CVN start). |
 | Airliners, airbase helicopters, the news helicopter | Fly on each client's own dice and can be flown into: removed in multiplayer (`quietWorld`), put back afterwards. |
 | Town buildings | **Destructible, the same for everyone** (networld.js, above): down on everyone's screen when down on the shooter's; a newcomer gets the ruins from the host. |
-| Airbase structures, bridges | **Indestructible** in multiplayer (as before): not synchronised. |
+| Airbase structures, bridges | **Destructible, the same for everyone** (protocol 3, networld.js): as the towns' buildings. Runway craters are not (above). |
 | Wingmen, AWACS / tanker, ground forces, garrisons, enemy waves, the ground war, target ships | Single-player only: not spawned. |
 | Road traffic, pedestrians, base life, the tower's radio calls, lightning | Each client's own (ambience; nothing an aircraft collides with). The war layer's "INTEL: IDENTIFIED …" lines are muted: they would push the kill lines off the feed. |
 | Bombs, unguided rockets, missiles | **Seen by everyone**: ghosts on the same path (netordnance.js), ending where and how the owner's did. |
 | Craters | Dug on every client by the same rules from the owner's end (a bomb's, a rocket's, a missile's; a puppet's crash); never on a runway, inside an airbase fence or on a bridge (weapons.js craterSite). Right next to a building that falls in the same blast one client may dig it and another not (whether the building still stood): cosmetic. |
 | Cluster bomblets, the collapse of a building | Where each bomblet lands and how a building comes down are each client's own dice (what the bomblets destroy is the owner's word). |
-
-Not synchronised yet (the relay lets the event name through): ejected pilots (`eject`; there is no ejecting in
-multiplayer).
 
 ### No pausing the world
 - **Esc / P / lost pointer lock**: the pause menu comes up over the game; the simulation goes on. The jet flies itself
@@ -284,16 +312,22 @@ Events:
 | `mx` | id, x, y, z, how | that missile ended there, that way (`how`, below) |
 | `ord` | n, store, kind, guided, clock, then per item: id, x, y, z, vx, vy, vz, age (ms), roll (rad × 100) | what aircraft `n` released in one frame: bombs (`kind` 0 bomb, 1 guided bomb, 2 bunker buster, 3 MOAB) or rockets (4), up to 6 a message; `store` a stores.js id of that class ('' : the plain table) |
 | `blast` | clock, then per item: id, x, y, z, how | those of its bombs and rockets ended there that way (up to 12): `how` 0 on its target / a ship, 1 on the ground (a missile or rocket: the end of its flight), 2 in the sea, 3 into a building, 4 a cluster bomb opened, 5 / 6 a bunker buster went into the ground / a building, 7 quietly |
-| `bld` | clock, then entries `index × 256 + check` | town buildings that fell on its screen (up to 62 a message) |
-| `sync` | 0 | to the host: the buildings down so far, please |
-| `sync` | 1, epoch, part, parts, count, digest, 56 words | the host's answer: a bitset of the buildings down, in parts |
+| `bld` | clock, then entries `index × 256 + check` | buildings (the towns', then the airbases') that fell on its screen (up to 62 a message) |
+| `brg` | clock, then pairs: `index × 256 + check`, where (m) | bridges whose span fell on its screen, and where along each it broke (up to 31) |
+| `eject` | airframe | its pilot ejected from its jet (entity 0, that airframe): the jet is `WRECK_N` from now on |
+| `sync` | 0 | to the host: the state so far, please |
+| `sync` | 3, epoch, count, digest, entries `index × 256 + left` | the host's answer, first: damaged buildings still standing (`left` 1 … 254 of 255; 59 a message, at most 16) |
+| `sync` | 2, epoch, bridges, digest, pairs: entry, state | …then the bridges down (`state` ≥ 0: where it broke) or damaged (`state` −1 … −254: what is left) |
+| `sync` | 1, epoch, part, parts, count, digest, 56 words | …then a bitset of the buildings down, in parts (the last part ends the newcomer's wait) |
 | `ai` | n, type, side, name, health, skill, ace | the host describes an AI aircraft it flies |
 | `st` | kills, losses, ping | the sender's own score |
 | `away` | 0 / 1 | its tab is hidden |
 
 Bump `PROTOCOL` in **both** `relay.mjs` and `src/netproto.js` when a message changes shape: a client with another
-number is refused with a message telling the player to reload. It is **2** since bombs, rockets and buildings (`ord`,
-events up to 64 long, `mx` with `how`, missile rows marked 2): a page still on protocol 1 is told to reload.
+number is refused with a message telling the player to reload. It was **2** with bombs, rockets and buildings (`ord`,
+events up to 64 long, `mx` with `how`, missile rows marked 2) and is **3** since the airbases' buildings and the bridges
+(`bld` entries past the towns', `brg`), damage for a newcomer (`sync` 3 and 2) and ejecting (`eject`, entity `WRECK_N`):
+a page still on protocol 2 would disagree about which buildings exist and what an empty jet is, so it is told to reload.
 
 ## Security
 
@@ -325,10 +359,11 @@ inherent in the design (the shooter decides) and is the price of a relay that kn
 
 A modified client **can**: fly its own jet anywhere at any speed; refuse to take damage or never die; claim hits it
 didn't make (the owner checks only what it can: the right airframe, alive, not its own side, not spawn-protected, a
-cannon within 4 km of where it sees the shooter, at most 5000 a claim); report any score for itself; farm kills with a
-willing accomplice; drop bombs and fire rockets anywhere, as many as its share allows; **knock town buildings down
-faster than fair** (any of them: a `bld` is its word) — on everyone else's screen they still come down at most 30 a
-frame.
+cannon within 4 km of where it sees the shooter, at most 5000 a claim, none from a pilot who said he flies the X-100); report any score for itself; farm kills with a
+willing accomplice; drop bombs and fire rockets anywhere, as many as its share allows; **knock buildings and bridges
+down faster than fair** (any of them: a `bld` or `brg` is its word) — on everyone else's screen they still come down at
+most 30 buildings and 2 bridges a frame; fly the X-100 anyway (it is drawn as what it says, and nobody believes its
+hits).
 
 It **cannot** (checked by the relay or by every other client, with tests in tests/multiplayer.test.mjs "a peer is not
 trusted" and tests/relay.test.mjs): speak as someone else (the relay stamps the sender); move, hurt-proof, kill or
@@ -348,9 +383,14 @@ plain table of that kind; from its own jet (entities 1… only from the host); a
 2.5 km/s; ids 1…65535, each peer's own (one peer can't end another's ghost; an end is played once). A blast's radius and
 strength are never taken from the wire: they are the store's own (so at most a MOAB's), and a peer's blast never brings
 a building down. An end further than 3 km from the ghost is played where the ghost is. A building entry must be a whole
-number naming one of our town buildings with the right check byte (not an airbase structure, nothing out of range).
-The buildings' state (`sync`) is taken only from the room's host, only while we asked for it, and only for a list of our
-length and digest; a host answers a peer's question twice at once and then once in 5 s.
+number naming one of the list's buildings with the right check byte (nothing out of range, nothing solid that isn't in
+the list); a bridge entry one of our bridges with its check byte, where it broke clamped to the bridge (its middle
+otherwise); one entry waiting per building and per bridge. The state (`sync`) is taken only from the room's host, only
+while we asked for it, and only for a list (and bridges) of our length and digest; a damaged building's or bridge's
+`left` must be 1 … 254 and never makes it more whole than we have it; a host answers a peer's question twice at once and
+then once in 5 s. An `eject` is taken only for the airframe we have of that peer's jet, alive, once; rows under
+`WRECK_N` only once its pilot said so (nothing is built from them otherwise, and no AI may be described under it); one
+empty jet a peer, its seats capped (above).
 
 ## Running it
 
@@ -368,6 +408,7 @@ From another machine on the network, open `http://<your-ip>:8080` and add that h
 node --test tests/relay.test.mjs          # the relay: handshake, framing, rooms, host, batching, caps, origin, addresses, malformed input
 node --test tests/multiplayer.test.mjs    # wire format, interpolation, two / three headless games through a stand-in relay
 node tools/net/e2e.mjs --url http://localhost:8080/ --shots /tmp/mp   # two real pages through the real relay
+node tools/net/e2e.mjs --url http://localhost:8080/ --part p3 --shots /tmp/mp   # protocol 3: an airbase building and a bridge, damage for a late joiner, ejecting, no X-100
 ```
 
 ### Production (https://maddog107.com/skywar/)
@@ -451,7 +492,11 @@ Hooks in shared code (all small):
   garrisons or wingmen in the mode, has endless jets; `startPoint()` maps to air / runway / apron; the `killed` handler
   asks systems `onKilled(ac, source, kind)` (true: the system wrote its own kill line and score); `pause()` hands to
   `mp.menu()`; `worldCollisions()` skips puppets; `canClimbOut()` and `Aircraft.kill()` honour `game.cockpitOnly`
-  (no ejecting, no climbing out); the out-of-bounds warning is off in the mode.
+  (no climbing out, no automatic ejection when shot down); the `eject` handler hands the player's own ejection to
+  `mp.ejected()` (no pilot on foot) and leaves a puppet's to multiplayer.js; the out-of-bounds warning is off in the mode.
+- `pilot.js`: `isEnemySeat` is false for a seat marked `safe` (a multiplayer pilot's parachute: nobody's target).
+- `career.js`: a kill of another player's aircraft (`ac.puppet.human`) is no career kill or medal; multiplayer.js
+  `record()` adds only an AI bandit's bounty to `game.score` (the sortie's XP).
 - `aircraft.js`: `ac.puppet` — `damage()` → `puppet.hit()`, `update()` → `puppet.place()` instead of the flight model,
   no falling logic and no ejection for a puppet.
 - `weapons.js`: a puppet's cannon rounds carry no damage; a human's puppet decoys missiles like a player; how a
@@ -462,5 +507,7 @@ Hooks in shared code (all small):
   the towns' buildings can be hurt; no score; tell the room) and put them back after.
 - `airbase.js`: the helipads' parked helicopters are seeded.
 - `main.js`, `index.html`, `style.css`: the lobby; LAUNCH in the mode connects first and launches into the room's time
-  and weather; jets and paint unlocked while the mode is selected. `touch.js`, `style.css`, `main.js`: the touch
+  and weather; jets and paint unlocked while the mode is selected; mplobby.js hides the jets in netproto.js `MP_BANNED`
+  (the X-100) from the hangar's list in the mode (`.mp-banned`, and a heading left empty) and picks the jet it names
+  instead (main.js passes it `selectAircraft`). `touch.js`, `style.css`, `main.js`: the touch
   screens' SCORE button (action `scores`, shown only while the mode runs: `#touchUI.mp`).

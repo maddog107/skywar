@@ -914,7 +914,10 @@ export class Game {
             if (owner === this.player) this.addFeed(chaff ? 'MISSILE DECOYED — CHAFF' : 'MISSILE DECOYED', '#ffc23f');
         });
         ev.on('eject', (ac, { seat }) => {
+            // (multiplayer: the parachute comes down for everyone to see, no walking about after, a new jet: multiplayer.js)
+            if (ac.isPlayer && this.mp && this.mp.ejected(ac, seat)) return;
             if (ac.isPlayer) { this.addFeed('EJECTED', '#ffc23f'); this.enterPilotMode(ac, seat); return; }
+            if (ac.puppet) return; // (another player's: multiplayer.js says who)
             const d = this.player ? ac.pos.distanceTo(this.player.pos) : 1e9;
             const foe = ac.team !== this.side;
             this.addFeed((foe ? 'ENEMY' : ac.callsign) + ' PILOT EJECTED', foe ? '#9fb2c4' : '#5ab8ff');

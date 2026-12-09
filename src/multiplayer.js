@@ -19,6 +19,12 @@
 // The world can't pause: Esc brings the menu up while the jet flies on wings-level; photo mode is off; a hidden tab
 // is "away" at once (hidden to the others, can't be hit) and gets a new jet if it stayed away.
 //
+// Ejecting (J J): everyone sees the seat go and the parachute come down (the single-player visuals, on the puppet; a
+// parachute is nobody's target here, and there's no walking about afterwards); the empty jet flies on under another
+// number (WRECK_N) until it goes in, the kill going to whoever hurt it last (shortly before the pilot left it, or
+// after); the pilot gets a new jet as after any shoot-down. Kills of other people give no career XP (the room's
+// scoreboard is the reward); the host's AI bandits pay what they do in single player.
+//
 // A plug-in system (systems.js): game.mp. Idle, and never near the network, unless the MULTIPLAYER mode is launched.
 // ═══════════════════════════════════════════════════════════════
 import * as THREE from 'three';
@@ -39,7 +45,7 @@ import { NetWorld } from './networld.js';
 import {
     SEND_HZ, INTERP_DELAY, STALE_AFTER, MAX_ENTITIES, MAX_MISSILES, NMAX, FLAG, KINDS, REGION_CODES, kindCode,
     eid, eidOwner, eidN, encodeEntity, decodeEntity, encodeMissile, decodeMissile, safeStr, relayUrl,
-    MAX_MISSILE_ID, MAX_LIFE, MAX_PLAYERS, MAX_EVENT, HOW, cleanCallsign, cleanRoom,
+    MAX_MISSILE_ID, MAX_LIFE, MAX_PLAYERS, MAX_EVENT, HOW, cleanCallsign, cleanRoom, WRECK_N, mpBanned,
 } from './netproto.js';
 
 export const SPAWN_SAFE = 6;        // s of spawn protection (it ends early when you open fire)
@@ -47,6 +53,9 @@ export const RESPAWN_DELAY = 4;     // s from being shot down to the new jet
 export const AWAY_RESPAWN = 3;      // s with the tab hidden after which an airborne jet is replaced by a fresh one
 export const STALL_RESPAWN = 8;     // s frozen without the tab being hidden (a stalled machine): the same
 const BANDIT_GAP = 8;               // s between a cleared wave of AI bandits and the next
+export const EJECT_CREDIT = 15;     // s: whoever hurt a jet this long before its pilot ejected (or after) has its kill
+export const WRECK_MAX = 30;        // s an empty jet flies on at most before it is taken to have gone in (blown apart)
+const PEER_SEATS = 2, MAX_SEATS = 8;         // other pilots' ejection seats and parachutes we draw at once: a peer's, in all
 // Nothing a peer sends is trusted (it arrives through the relay, which only checks its shape): every id, number and
 // string is checked again where it is used, an event about something its sender doesn't own is ignored, and what a
 // peer can make us build is capped, however often it repeats itself.
@@ -69,6 +78,8 @@ function allow(b, now, rate, cap) {
     b.n -= 1;
     return true;
 }
+// one of the AI aircraft we fly (the host's bandits), not our jet nor the empty one we ejected from
+const isAI = (e) => e.n > 0 && !e.wreck;
 const BLUE = '#5ab8ff', RED = '#ff6a5a', GREEN = '#5dffa0', AMBER = '#ffc23f', DIM = '#9fb2c4', WARN = '#ff4a3d';
 const teamCol = (t) => (t === 'red' ? RED : BLUE);
 
@@ -146,6 +157,7 @@ export class Multiplayer {
         this.where = 'runway';
         this.waveT = 3;
         this.killedBy = null;
+        this.seats = [];               // other pilots' ejection seats we draw: { seat, peer }
         this.quiet = null;
         this.hello = null;
         if (this.ord) this.ord.forget();
@@ -191,7 +203,7 @@ export class Multiplayer {
     start(mode, opts = {}) {
         const g = this.game;
         this.active = mode === 'multiplayer';
-        g.cockpitOnly = this.active; // nobody else would see a man on a parachute or on foot: no ejecting, no climbing out
+        g.cockpitOnly = this.active; // nobody else would see a man on foot: no climbing out, no walking after ejecting (ejected())
         if (!this.active) { this.dropPending(); return; }
         const pend = this.pending;
         this.pending = null;
@@ -267,7 +279,6 @@ export class Multiplayer {
                 if (!this.menuOpen && (g.settings.controlMode !== 'mousestick')) this.menu(true);
                 return true;
             case 'photo': g.addFeed('NO PHOTO MODE IN MULTIPLAYER — THE WORLD CAN\'T STOP', DIM); return true;
-            case 'eject': g.addFeed('NO EJECTING IN MULTIPLAYER — STAY WITH THE JET', DIM); return true;
             case 'target': return g.input.down('Tab'); // Tab holds the scoreboard up here; T still cycles targets
             case 'spawn': this.toggleBandits(); return true;
             case 'scores': this.board = !this.board; return true; // (touch.js: no Tab key on a touch screen)
@@ -362,6 +373,9 @@ export class Multiplayer {
     respawn(why) {
         const g = this.game;
         if (!g.respawnPlayer) return;
+        // (the empty jet we ejected from is no longer the player's: it flies on, ours, until it goes in)
+        const old = g.player && this.locals.get(g.player);
+        if (old && old.wreck) g.player = null;
         g.respawnPlayer();
         if (g.player && !this.locals.has(g.player)) this.adoptPlayer(g.player);
         if (why) g.showBanner(why, 'SPAWN PROTECTION ' + SPAWN_SAFE + ' s — IT ENDS WHEN YOU OPEN FIRE', 3, GREEN);
@@ -378,6 +392,61 @@ export class Multiplayer {
         // opening fire ends the spawn protection
         const e = p && this.locals.get(p);
         if (e && e.safeUntil > now && g.time > 0.5 && (g.time - p.lastGun < 0.1 || g.time - p.lastMissile < 0.1)) e.safeUntil = 0;
+        // the empty jet we ejected from: it rolls past the vertical and its nose falls through into a steep spiral
+        // (from 3 km it is on the ground in about 18 s), or it is taken to have gone in after WRECK_MAX s
+        for (const [a, w] of this.locals) {
+            if (!w.wreck || !a.alive || a.exploded) continue;
+            if (g.time - w.ejectT > WRECK_MAX) { a.explode(a.onGround, false); continue; }
+            const c = a.controls, up = a.getUp(_v), right = a.getRight(_v2), bank = Math.atan2(-right.y, up.y);
+            c.roll = clamp((2.4 - bank) * 1.5, -1, 1); c.pitch = a.getForward(_v3).y < -0.7 ? 0 : 0.4; c.yaw = 0;
+        }
+    }
+
+    // ═════════════ Ejecting ═════════════
+    // Our pilot ejected (game.js 'eject', J J): the others see the seat go and the parachute come down; nobody may shoot
+    // at it. The jet flies on without us under WRECK_N (our next one takes number 0) until it goes in; whoever hurt it
+    // last, from EJECT_CREDIT s before we left it, has the kill (localKilled). We watch the parachute and get a new jet
+    // as after any shoot-down. False: not ours (the game's own ejection then).
+    ejected(ac, seat) {
+        const g = this.game, e = this.locals.get(ac);
+        if (!this.active || !e || !e.player || e.wreck) return false;
+        if (seat) seat.safe = true;
+        // one empty jet of ours at a time: an older one still flying goes in now
+        const older = this.byN.get(WRECK_N);
+        if (older && older !== ac && older.alive) older.explode(older.onGround, false);
+        this.send(['eject', e.life]);
+        if (this.byN.get(0) === ac) this.byN.delete(0);
+        e.n = WRECK_N; e.wreck = true; e.ejectT = g.time; e.safeUntil = 0;
+        this.byN.set(WRECK_N, ac);
+        ac.isPlayer = false; ac.abandoned = true;
+        g.state = 'dead'; g.deathT = 0; g.lastDeath = 'ejected';
+        g.missileCam = null; g.lockTarget = null; g.lockProgress = 0;
+        g.showBanner('EJECTED', 'A NEW JET IN ' + RESPAWN_DELAY + ' s', 4, AMBER);
+        g.addFeed(this.me.name + ' EJECTED', AMBER);
+        return true;
+    }
+
+    // e: ['eject', that airframe]: a peer's pilot ejected from its jet. Its puppet becomes the empty jet (WRECK_N), and the
+    // seat and parachute leave it here as in single player (not a target). A few seats at a time, a peer's at its pace.
+    onEject(peer, e) {
+        const g = this.game, life = int(e[1], 0, MAX_LIFE), now = this.now();
+        const rec = peer.ents.get(0);
+        if (life < 0 || !rec || !rec.ac || rec.life !== life || rec.dead || rec.wreck) return;
+        const old = peer.ents.get(WRECK_N);
+        if (old) { this.endLife(peer, WRECK_N, old.life); this.removePuppet(old); }
+        peer.ents.delete(0);
+        this.endLife(peer, 0, life); // (its snapshots still in the post under number 0 don't bring it back)
+        rec.n = WRECK_N; rec.wreck = true; rec.ejectAt = now;
+        peer.ents.set(WRECK_N, rec);
+        const ac = rec.ac;
+        ac.abandoned = true;
+        for (const m of ac.incoming) if (m.ghost) m.target = null;
+        g.addFeed(rec.name + ' EJECTED', DIM);
+        this.seats = (this.seats || []).filter(s => g.wreckage.seats && g.wreckage.seats.includes(s.seat));
+        if (rec.stale || !g.wreckage.eject || this.seats.length >= MAX_SEATS || this.seats.filter(s => s.peer === peer).length >= PEER_SEATS
+            || !allow(peer.ejects || (peer.ejects = {}), now, 0.2, 2)) return;
+        const seat = g.wreckage.eject(ac);
+        if (seat) { seat.safe = true; this.seats.push({ seat, peer }); }
     }
 
     // ═════════════ What we own ═════════════
@@ -398,9 +467,9 @@ export class Multiplayer {
     forget(a, e) { this.locals.delete(a); if (this.byN.get(e.n) === a) this.byN.delete(e.n); }
 
     adoptAI(a) {
-        while (this.byN.has(this.nextN)) this.nextN = this.nextN % (NMAX - 1) + 1;
+        while (this.byN.has(this.nextN)) this.nextN = this.nextN % (WRECK_N - 1) + 1;
         const e = { n: this.nextN, life: 1, safeUntil: 0 };
-        this.nextN = this.nextN % (NMAX - 1) + 1;
+        this.nextN = this.nextN % (WRECK_N - 1) + 1; // (1 … WRECK_N − 1: WRECK_N is an empty jet's)
         this.locals.set(a, e); this.byN.set(e.n, a);
         this.send(this.describe(a, e));
     }
@@ -495,19 +564,28 @@ export class Multiplayer {
         const e = this.locals.get(ac);
         if (!e) return;
         const g = this.game;
-        // a crash long after the last hit is nobody's kill
-        const credit = source && source !== ac && !(kind === 'crash' && !(g.time - ac.lastHitTime < 10));
+        // a crash long after the last hit is nobody's kill (an empty jet: hit from EJECT_CREDIT s before its pilot left it)
+        const recent = (t) => (e.wreck ? t > e.ejectT - EJECT_CREDIT : g.time - t < 10);
+        const credit = source && source !== ac && !(kind === 'crash' && !recent(ac.lastHitTime));
         let k = credit ? this.idOf(source) : 0;
         // (hit by someone whose aircraft we never had a picture of: the last claim that hurt it still names them)
-        if (!k && e.hitBy && g.time - e.hitT < 10) k = e.hitBy;
+        if (!k && e.hitBy && recent(e.hitT)) k = e.hitBy;
         this.send(['die', e.n, e.life, k, kindCode(kind)]);
         const killer = this.who(k);
-        this.record({ name: e.player ? this.me.name : this.nameOf(ac), team: ac.team, mine: true, player: !!e.player }, killer, kind);
+        this.record({ name: e.player ? this.me.name : this.nameOf(ac), team: ac.team, mine: true, player: !!e.player, wreck: !!e.wreck, pts: e.player ? 0 : this.bounty(ac, ac.pilot || ac.pilotAI, kind) }, killer, kind);
         if (e.player) {
             this.deaths++;
             this.sendStats(false);
-            this.killedBy = killer ? { title: 'SHOT DOWN', sub: 'by ' + killer.name + (killer.ac ? ' (' + killer.ac.spec.name.toUpperCase() + ')' : '') } : { title: 'CRASHED', sub: '' };
+            // (an empty jet going in after we have a new one: the feed says so, no banner)
+            if (!e.wreck) this.killedBy = killer ? { title: 'SHOT DOWN', sub: 'by ' + killer.name + (killer.ac ? ' (' + killer.ac.spec.name.toUpperCase() + ')' : '') } : { title: 'CRASHED', sub: '' };
         }
+    }
+
+    // what shooting an AI bandit down is worth to its killer (and so to his career): as the game pays in single player
+    // (game.js 'killed': its pilot's skill, a gun kill, an ace). Another player: nothing (the room's scoreboard is the reward)
+    bounty(ac, pilot, kind) {
+        const skill = pilot && typeof pilot.skill === 'number' ? pilot.skill : 0.5;
+        return 100 + Math.round(skill * 100) + (kind === 'gun' ? 50 : 0) + (ac && ac.isAce ? 1500 : 0);
     }
 
     localExploded(ac, { ground, water }) {
@@ -525,12 +603,12 @@ export class Multiplayer {
         if (mineKill) {
             this.kills++;
             this.sendStats(false);
-            g.kills = this.kills; g.score = (g.score || 0) + 100;
+            g.kills = this.kills; g.score = (g.score || 0) + (victim.pts || 0); // (career XP: the AI's bounty, nothing for a human)
             g.killmarkerT = g.hitmarkerT = g.time;
             g.audio && g.audio.say && g.audio.say(pick(['Splash one!', 'Good kill, good kill!', 'Bandit down!', 'Splash!']));
         }
         const how = kind === 'gun' ? ' [GUNS]' : kind === 'missile' ? ' [MISSILE]' : '';
-        const text = killer ? killer.name + ' shot down ' + victim.name + how : unknown ? victim.name + ' was shot down' : victim.name + ' crashed';
+        const text = killer ? killer.name + ' shot down ' + victim.name + how : unknown ? victim.name + ' was shot down' : victim.wreck ? victim.name + '\'s empty jet went in' : victim.name + ' crashed';
         g.addFeed(text.toUpperCase(), mineKill ? GREEN : mineDeath ? WARN : victim.team === this.me.team ? '#ff9f5a' : BLUE);
     }
 
@@ -565,6 +643,7 @@ export class Multiplayer {
         const ac = this.byN.get(n), ent = ac && this.locals.get(ac), now = this.now();
         if (!ent || ent.life !== e[2] || !ac.alive) return;     // not ours, not this airframe, already down
         if (this.away || now - this.lastTick > 1) return;       // we're not really here (a hidden tab): no free kills
+        if (peer.banned) return;                                // flying a jet nobody may fly here (the X-100): not believed
         if (ent.safeUntil > now) return;                        // spawn protection
         if (srcN > 0 && peer.id !== this.room.host) return;     // only the host has aircraft besides its own jet
         const srcRec = peer.ents.get(srcN), src = srcRec && srcRec.ac ? srcRec.ac : null;
@@ -598,6 +677,7 @@ export class Multiplayer {
             clock: new ClockSync(), ents: new Map(), desc: new Map(), ended: new Map(), ghosts: new Map(), ord: new Map(), gone: [],
             launches: {}, builds: {}, heard: 0, away: false, kills: 0, deaths: 0, ping: 0, late: 0, gap: 0, lastC: 0, delay: INTERP_DELAY,
         };
+        peer.banned = mpBanned(p[3]); // (announces a jet nobody may fly here: drawn as what it says, its claims ignored)
         this.peers.set(id, peer);
         return peer;
     }
@@ -611,7 +691,7 @@ export class Multiplayer {
     // what a newcomer needs from us that isn't in the snapshots: our score, the AI we fly, whether we're away
     greet(peer) {
         this.sendStats(true, peer.id);
-        for (const [a, e] of this.locals) if (e.n > 0 && !a.exploded) this.send(this.describe(a, e), peer.id);
+        for (const [a, e] of this.locals) if (isAI(e) && !a.exploded) this.send(this.describe(a, e), peer.id);
         if (this.away) this.send(['away', 1], peer.id);
     }
 
@@ -666,6 +746,8 @@ export class Multiplayer {
             case 'ord': return this.ord.onOrd(peer, e);
             case 'blast': return this.ord.onBlast(peer, e);
             case 'bld': return this.net.onBld(peer, e);
+            case 'brg': return this.net.onBrg(peer, e);
+            case 'eject': return this.onEject(peer, e);
             case 'sync': return this.net.onSync(peer, e);
             // (its own score as it counts it: shown on the board, never added to ours)
             case 'st': peer.kills = Math.max(0, int(e[1], 0, 9999)); peer.deaths = Math.max(0, int(e[2], 0, 9999)); peer.ping = Math.max(0, int(e[3], 0, 9999)); return;
@@ -687,7 +769,7 @@ export class Multiplayer {
 
     // the AI aircraft a host flies: only the room's host has any
     onDescribe(peer, e) {
-        const n = int(e[1], 1, NMAX - 1);
+        const n = int(e[1], 1, WRECK_N - 1);
         if (n < 0 || peer.id !== this.room.host || (peer.desc.size >= 200 && !peer.desc.has(n))) return;
         peer.desc.set(n, {
             type: own(AIRCRAFT, e[2]) ? e[2] : 'f16', team: e[3] === 0 ? 'blue' : 'red', name: typeof e[4] === 'string' ? safeStr(e[4], 20) : '',
@@ -723,7 +805,8 @@ export class Multiplayer {
     onEntity(peer, c, row, now) {
         const d = decodeEntity(row, _D);
         if (!d) return;
-        if (d.n > 0 && peer.id !== this.room.host) return;   // only the host flies anything but its own jet
+        // only the host flies anything but its own jet (and the empty jet a pilot ejected from, once he said so: onEject)
+        if (d.n > 0 && peer.id !== this.room.host && !(d.n === WRECK_N && peer.ents.has(WRECK_N))) return;
         if ((peer.ended.get(d.n) ?? -1) >= d.life) return;   // (still in the post when that airframe went)
         let rec = peer.ents.get(d.n);
         if (rec && rec.life !== d.life) {
@@ -855,7 +938,7 @@ export class Multiplayer {
                     if (stale) { for (const m of ac.incoming) if (m.ghost) m.target = null; ac.falling = false; }
                 }
                 ac.alive = !rec.dead && !stale;
-                const tag = rec.safe && ac.alive ? rec.name + ' · SAFE' : rec.name;
+                const tag = rec.wreck ? rec.name + ' · EJECTED' : rec.safe && ac.alive ? rec.name + ' · SAFE' : rec.name;
                 if (ac.callsign !== tag) ac.callsign = tag;
             }
         }
@@ -873,8 +956,10 @@ export class Multiplayer {
         // who did it: someone in the room now (us: only an aircraft of ours that did claim a hit on it); anyone else is "unknown"
         let killer = typeof e[3] === 'number' && e[3] > 0 ? this.who(e[3]) : null;
         const named = typeof e[3] === 'number' && e[3] > 0;
-        if (killer && killer.mine && !(this.now() - rec.hitT < 30)) killer = null;
-        this.record({ name: rec.name, team: rec.ac.team, mine: false, player: n === 0 }, killer, kind, named && !killer);
+        // (an empty jet: our hit from shortly before its pilot left it, or after)
+        if (killer && killer.mine && !(rec.wreck ? rec.hitT > rec.ejectAt - 30 : this.now() - rec.hitT < 30)) killer = null;
+        const d = n === 0 || rec.wreck ? null : peer.desc.get(n);
+        this.record({ name: rec.name, team: rec.ac.team, mine: false, player: n === 0 || !!rec.wreck, wreck: !!rec.wreck, pts: rec.human ? 0 : this.bounty(rec.ac, d, kind) }, killer, kind, named && !killer);
         const ac = rec.ac;
         ac.alive = false; ac.health = 0;
         for (const m of ac.incoming) if (m.ghost) m.target = null;
@@ -1028,7 +1113,7 @@ export class Multiplayer {
             const how = bang === true ? HOW.HIT : bang;
             if (this.ord.endFx(gh.W, gh.kind, gh.pos, gh.vel, how)) {
                 if (g.audio && g.audio.boom) g.audio.boom(g.camera.position.distanceTo(gh.pos), 0.6);
-                if (this.ord.splashes(gh.W, false, how, gh.pos)) this.net.blast(gh.pos, gh.W.splash || 26, gh.W.damage * 2.2);
+                if (this.ord.splashes(gh.W, false, how, gh.pos)) this.net.blast(gh.pos, gh.W.splash || 26, gh.W.damage * 2.2, gh.W, 'missile');
             }
         }
     }
@@ -1076,11 +1161,11 @@ export class Multiplayer {
     // the dogfight mode's wave spawner, on the host only: the next wave a few seconds after the last bandit is down
     updateBandits(dt) {
         // (AI we still fly although we aren't the host: we were, lost the connection, and someone else is now)
-        if (!this.isHost && this.link && this.link.open && this.locals.size > 1) this.clearBandits();
+        if (!this.isHost && this.link && this.link.open && [...this.locals.values()].some(isAI)) this.clearBandits();
         if (!this.isHost || !this.room.set.ai) return;
         const g = this.game, p = g.player;
         let alive = 0;
-        for (const [a, e] of this.locals) if (e.n > 0 && a.alive && !a.pilotDead) alive++;
+        for (const [a, e] of this.locals) if (isAI(e) && a.alive && !a.pilotDead) alive++;
         if (alive) { this.waveT = BANDIT_GAP; return; }
         this.waveT -= dt;
         if (this.waveT <= 0 && p && p.alive && g.nextWave) { this.waveT = BANDIT_GAP; g.nextWave(); }
@@ -1088,7 +1173,7 @@ export class Multiplayer {
     clearBandits() {
         const g = this.game;
         for (const [a, e] of [...this.locals]) {
-            if (e.n === 0) continue;
+            if (!isAI(e)) continue;
             this.send(['gone', e.n, e.life]);
             this.forget(a, e);
             const i = g.aircraft.indexOf(a);
@@ -1103,7 +1188,7 @@ export class Multiplayer {
         const g = this.game;
         for (const rec of [...peer.ents.values()]) {
             const ac = rec.ac, d = peer.desc.get(rec.n);
-            if (rec.n === 0 || !ac || rec.dead || rec.stale || ac.exploded || ac.falling || !this.room.set.ai) continue;
+            if (rec.n === 0 || rec.wreck || !ac || rec.dead || rec.stale || ac.exploded || ac.falling || !this.room.set.ai) continue;
             peer.ents.delete(rec.n);
             ac.puppet = null; rec.ac = null;
             ac.alive = true;
@@ -1164,7 +1249,7 @@ export class Multiplayer {
             g.addFeed('BACK IN ROOM ' + this.room.code + ' — ' + this.playerCount + ' PILOT' + (this.playerCount === 1 ? '' : 'S'), GREEN);
             this.net.ask(); // (what fell while we were gone)
             for (const peer of this.peers.values()) this.greet(peer);
-            for (const [a, e] of this.locals) if (e.n > 0 && !a.exploded) this.send(this.describe(a, e));
+            for (const [a, e] of this.locals) if (isAI(e) && !a.exploded) this.send(this.describe(a, e));
         } catch (err) {
             link.close();
             if (this.offline === off) {
@@ -1177,13 +1262,12 @@ export class Multiplayer {
 
     // ═════════════ A world that's the same for everyone ═════════════
     // What each client would otherwise run on its own dice is left out of multiplayer: the airliners and the airbase
-    // helicopters (they can be flown into and shot down), and damage to bridges (a span standing for one pilot and in
-    // the water for another). The towns' buildings come down for everyone instead (networld.js). Put back when the
-    // sortie ends.
+    // helicopters (they can be flown into and shot down). The buildings and the bridges come down for everyone instead
+    // (networld.js). Put back when the sortie ends.
     quietWorld(on) {
         const g = this.game, world = g.world || {};
         if (on && !this.quiet) {
-            const q = this.quiet = { helis: null, traffic: null, bl: null, bridges: [], war: null };
+            const q = this.quiet = { helis: null, traffic: null, bl: null, war: null };
             const ab = world.airbases;
             if (ab && ab.helis && ab.helis.length) {
                 q.helis = ab.helis;
@@ -1197,10 +1281,9 @@ export class Multiplayer {
                 q.traffic = at; q.trafficUpdate = at.update;
                 at.update = () => {};
             }
-            // the towns' buildings come down for everyone (networld.js); the bridges stay up (not synchronised)
+            // the towns' and the airbases' buildings and the bridges come down for everyone (networld.js)
             const bl = world.towns && world.towns.buildings;
-            if (bl && bl.damage) { q.bl = bl; this.net.attach(bl); }
-            for (const b of (world.towns && world.towns.bridges) || []) if (b.damage) { b.damage = () => {}; q.bridges.push(b); }
+            if (bl && bl.damage) { q.bl = bl; this.net.attach(bl, (world.airbases && world.airbases.solids) || [], (world.towns && world.towns.bridges) || []); }
             // the war layer's intelligence chatter ("INTEL: IDENTIFIED: …" for every boat and truck seen) would push the
             // kill lines off the feed: not here (the tower's calls stay)
             const war = g.war;
@@ -1216,7 +1299,6 @@ export class Multiplayer {
                 for (const ap of at.airports || []) { at.spawn(ap, 'arrival'); at.spawn(ap, 'departure'); } // as at boot
             }
             if (q.bl) this.net.detach();
-            for (const b of q.bridges) delete b.damage;
             if (q.war) delete q.war.radio;
         }
     }
