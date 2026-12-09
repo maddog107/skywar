@@ -1135,10 +1135,18 @@ entrance }), `ugSealed` (complex).
   real gun's rate, not the game's: an M61's 100 rounds a second run together with a dark frame now and then, a
   single-barrel 30 mm strobes. Small by day, about twice the size and brightness at night; dimmed when the eye is
   within a few metres (the cockpit).
-- **Gas**: grey-brown puffs from `effects.smoke`, laid along the port's path each frame and left to the air, so it
-  streams back along the fuselage: a thin ribbon at speed, a cloud when slow or parked. The GAU-8's leaves with the
-  jet and is thrown ahead of the nose before it sweeps back. Sparks (burning grains) from `effects.sparks`.
-- **Light**: `fireLights.keep(ac, ...)` by the port while it fires (a fifth of the night's by day).
+- **Gas**: grey-brown smoke left in the air where the port was, so it streams back along the fuselage. Above
+  50 m/s the stream is a ribbon (an effects.js `Trail` pushed from the port every frame; a dozen are kept and used
+  again once their smoke has gone) with a few `effects.smoke` puffs breaking off it; slow or parked it is puffs alone,
+  which hang and billow. The GAU-8's leaves with the jet and is thrown ahead of the nose before it sweeps back.
+  Gas at the port is there at once (`ParticleSystem.emit`'s last argument, `age0`: no fade-in). Sparks (burning
+  grains) from `effects.sparks`.
+- **Light**: `fireLights.keep(ac, ...)` by the port while it fires, flaring with each flash (45 cd for an M61 at
+  night, a fifth of that by day). The 1800 cd flash weathersys.js used to set off at the nose with every round the
+  game fired is gone (it whited out the airframe and the gas, by day too).
+- **Tracers** (effects.js `drawTracers`): a round's tracer lights 30 m out of the barrel and is fully alight by 100 m,
+  as a real one's does: it no longer draws a ball of light in front of the windscreen from the cockpit, nor a bar of
+  it across a close side view. The rounds themselves are unchanged.
 - **Cost**: beyond 450 m one tongue, the burst and a puff a frame; beyond 1.5 km one sprite, kept a couple of pixels
   wide (who is shooting still shows). Quality 'low': the tongue and the burst only (fewer pixels than the one big
   sprite they replace), no gas, sparks or light.

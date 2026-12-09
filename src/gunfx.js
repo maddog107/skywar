@@ -9,8 +9,9 @@
 //    mostly the gas is seen), large and bright at night, when it lights the airframe round the port (firelight.js).
 //  • burning propellant grains thrown ahead in a narrow cone (the sparks of a night strafe).
 //  • gun gas: grey-brown smoke from the port, left behind in the air as the jet flies on, so it streams back along
-//    the fuselage: a thin ribbon at speed, a cloud that hangs when slow or on the ground. The GAU-8's is thrown ahead
-//    of the nose and wraps it before it sweeps back.
+//    the fuselage: at speed a thin ribbon (an effects.js Trail laid from the port, a few kept and used again) with
+//    puffs breaking off it, a cloud of puffs that hangs when slow or on the ground. The GAU-8's is thrown ahead of
+//    the nose and wraps it before it sweeps back.
 // Where the port is and which way the skin faces there: gunports.js. Nothing is allocated per shot: the flash is one
 // instanced mesh rebuilt every frame from the jets that are firing, the gas and the sparks are effects.js's particle
 // pools. Far shooters get one small sprite (kept a couple of pixels wide, so who is shooting still shows), no gas
@@ -23,11 +24,13 @@ import { gunPorts, gunLook } from './gunports.js';
 const MAX = 192;               // flash quads a frame (a firing jet near the camera uses 3-5 a port)
 const NEAR = 450, MID = 1500;  // m: full effect · flash and a little gas · beyond: one sprite
 const GAS_PUFFS = { low: 0, medium: 2, high: 4, ultra: 6 }; // most puffs a port lays along its path in one frame
+const RIBBONS = 12;            // gas ribbons kept (one a firing port near the camera)
+const RIBBON = { max: 120, width: 0.15, life: 0.6, color: [0.5, 0.47, 0.42], alpha: 0.55, minDist: 1.6, widthGrow: 4.5 };
 
 const _p = new THREE.Vector3(), _q = new THREE.Vector3(), _f = new THREE.Vector3(), _o = new THREE.Vector3(), _v = new THREE.Vector3(), _d = new THREE.Vector3();
 const GAS0 = [0.4, 0.37, 0.32], GAS1 = [0.6, 0.58, 0.55], SPARK0 = [2.6, 1.6, 0.5], SPARK1 = [1.2, 0.4, 0.05];
 const _c0 = [0, 0, 0], _c1 = [0, 0, 0];
-const LIGHT = { color: FIRE_COLORS.muzzle, core: 0.9, cloud: 0.15, glow: 0.25, flicker: 0, vel: null };
+const LIGHT = { color: FIRE_COLORS.muzzle, core: 1.4, cloud: 0.15, glow: 0.25, flicker: 0, vel: null };
 const rnd = (a, b) => a + Math.random() * (b - a);
 const touch = (a, n) => { a.needsUpdate = true; a.clearUpdateRanges?.(); a.addUpdateRange?.(0, n); };
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -108,6 +111,7 @@ export class GunFX {
         this.active = [];      // aircraft whose gun is firing (or fired a moment ago)
         this.count = 0;        // flash quads this frame
         this.stats = { quads: 0, puffs: 0, sparks: 0, lights: 0 };
+        this.ribbons = [];     // the gas ribbons: effects.js Trails, each with .gunOwner (the jet using it, or null)
         const base = new THREE.PlaneGeometry(1, 1);
         const geo = new THREE.InstancedBufferGeometry();
         geo.index = base.index;
@@ -171,6 +175,7 @@ export class GunFX {
                 const gun = ac.spec && ac.spec.gun;
                 if (!gun || !ac.alive || this.t - ac.gunFxT > ac.gunFxHold) {
                     ac.gunFxOn = false;
+                    this.release(ac);
                     list[k] = list[list.length - 1]; list.pop();
                     continue;
                 }
@@ -234,9 +239,12 @@ export class GunFX {
                         const near = dist < NEAR;
                         const g = look.gas;
                         const step = speed * dt;
-                        // (a puff every 0.6 puff-widths of the path, so the ribbon has no beads in it; the big guns'
-                        // clouds are built of more, thinner puffs)
-                        let n = Math.min(near ? maxPuffs : 1, Math.max(g > 1.5 ? 3 : 1, Math.ceil(step / (0.6 * g))));
+                        // at speed the stream itself is a ribbon laid from the port (puffs that small would be beads)
+                        const rib = near && speed > 50 ? this.ribbon(ac, j, g) : null;
+                        if (rib) rib.push(_q.copy(_p).addScaledVector(_o, 0.1 * g), fx.now);
+                        // (a puff every 0.6 puff-widths of the path; the big guns' clouds are built of more, thinner
+                        // puffs; beside a ribbon two a frame are enough)
+                        let n = Math.min(near ? (rib && g < 1.5 ? 2 : maxPuffs) : 1, Math.max(g > 1.5 ? 3 : 1, Math.ceil(step / (0.6 * g))));
                         // (a parked or slow jet makes a cloud: no need for more than a puff every other frame)
                         if (slow > 0.9 && Math.random() < 0.5) n = 0;
                         const a0 = (near ? 0.5 : 0.6) * (g > 1.5 ? 0.6 : 1) * (0.8 + 0.2 * slow) * Math.min(1, 0.5 + 0.5 * step / (n || 1) / (0.6 * g));
@@ -274,8 +282,37 @@ export class GunFX {
         }
     }
 
+    // The gas ribbon of port j of a jet: the one it has, a spare one whose smoke has gone, a new one while there are
+    // fewer than RIBBONS, or none (the puffs carry it alone).
+    ribbon(ac, j, g) {
+        const mine = ac.gunGas || (ac.gunGas = []);
+        let r = mine[j];
+        if (r && r.gunOwner === ac && r.alive) return r;
+        const fx = this.fx;
+        if (!fx.addTrail) return null;
+        r = null;
+        for (const x of this.ribbons) if (!x.gunOwner && x.n === 0 && x.alive) { r = x; break; }
+        if (!r) {
+            if (this.ribbons.length >= RIBBONS) return null;
+            r = fx.addTrail(RIBBON);
+            this.ribbons.push(r);
+        }
+        r.gunOwner = ac;
+        r.width = RIBBON.width * g; r.alpha = RIBBON.alpha * (g > 1.5 ? 1.15 : 1);
+        mine[j] = r;
+        return r;
+    }
+
+    // a jet has stopped firing: its ribbons are left to fade, and can then be used again
+    release(ac) {
+        const mine = ac.gunGas;
+        if (!mine) return;
+        for (let j = 0; j < mine.length; j++) { if (mine[j] && mine[j].gunOwner === ac) mine[j].gunOwner = null; mine[j] = null; }
+    }
+
     clear() {
-        for (const ac of this.active) ac.gunFxOn = false;
+        for (const ac of this.active) { ac.gunFxOn = false; this.release(ac); }
+        this.ribbons.length = 0; // (effects.clear disposes every trail)
         this.active.length = 0;
         this.count = 0; this.geo.instanceCount = 0; this.mesh.visible = false;
     }

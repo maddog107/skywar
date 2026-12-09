@@ -95,6 +95,6 @@ export function gunLook(gun) {
     return (gun.look = {
         cal, real, rotary, flash, gas,
         carry: avenger ? 0.96 : 0.3, push: avenger ? 36 : shot ? 20 : 9, drag: avenger ? 4.5 : 6,
-        sparks: rotary ? 0.75 : 0.9, light: 6 * flash * flash,
+        sparks: rotary ? 0.75 : 0.9, light: 45 * flash * flash,
     });
 }

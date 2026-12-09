@@ -150,12 +150,9 @@ export class WeatherSystem {
     clear() { fireLights.clear(); if (this.wx) this.wx.timeScale = 0; }
 
     // ═════════════ Light sources ═════════════
-    onGun(ac) {
-        if (!ac || !ac.pos) return;
-        const fwd = ac.getForward ? ac.getForward(_v) : _v.set(0, 0, -1);
-        _v2.copy(ac.pos).addScaledVector(fwd, (ac.spec ? ac.spec.length : 12) * 0.5);
-        fireLights.flash(_v2, 1800, 0.07, { color: FIRE_COLORS.muzzle, core: 1.2, merge: 40, cloud: 0.4, flicker: 0.6 });
-    }
+    // (a cannon's light is its flash's own now: gunfx.js keeps a light at the gun's port while it fires, flaring
+    // with each flash, where this used to flash one at the nose with every round the game fired)
+    onGun() {}
     onAAA(u) {
         if (!u || !u.pos) return;
         _v.copy(u.pos); _v.y += 3;

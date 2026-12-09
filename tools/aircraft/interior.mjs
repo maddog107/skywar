@@ -91,7 +91,7 @@ for (let i = 0; i <= N; i++) if (!sill[i]) {
 }
 // the tub: rim just inside and under the sill, floor narrower and deeper; full depth from the pilot's feet to the
 // seat's back, a shallow shelf behind it, shallow at the ends
-const DEPTH = 0.62, seatBack = eye.z + 0.42;
+const DEPTH = 0.62, LINING = 0.16, seatBack = eye.z + 0.42;
 const prof = sill.map((s, i) => {
     const t = i / N;
     let d = DEPTH * Math.min(1, 3.2 * Math.sin(Math.PI * t) + 0.12);
@@ -111,6 +111,12 @@ for (let i = 0; i < N; i++) {
     quad(aFL, bFL, bFR, aFR);   // floor (normal +y: a → b is +z, L → R is +x)
     quad(aRL, bRL, bFL, aFL);   // left wall (faces +x)
     quad(aFR, bFR, bRR, aRR);   // right wall (faces −x)
+    // a lining from the rim up behind the canopy's rail (the rail is skin, seen from outside only: without this the
+    // far rail is a strip of sky seen through the near glass). It faces inward, so from outside it is never seen.
+    const up = (p, c) => P3(c + (p.x - c) * 0.9, p.y + LINING, p.z);
+    const ca = (a.rimL + a.rimR) / 2, cb = (b.rimL + b.rimR) / 2;
+    quad(up(aRL, ca), up(bRL, cb), bRL, aRL);
+    quad(aRR, bRR, up(bRR, cb), up(aRR, ca));
 }
 {   // the ends
     const a = prof[0], b = prof[N];

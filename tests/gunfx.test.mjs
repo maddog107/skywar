@@ -309,3 +309,109 @@ describe('the gun firing (gunfx.js)', () => {
         fireLights.clear(); fireLights.night = 1;
     }));
 });
+
+// ── in the real effects.js ──
+const { Effects } = await src('effects.js');
+
+describe('the gun in effects.js and weapons.js', () => {
+    const fog = { color: new THREE.Color(0.5, 0.6, 0.7), density: 0.00002 };
+    const stage = () => {
+        const e = new Effects(new THREE.Scene());
+        e.groundHeight = () => 0; e.isWater = () => false;
+        e.water = { blast() {}, update() {}, clear() {}, setQuality() {}, impact() {}, spout() {} };
+        fireLights.clear();
+        return e;
+    };
+    const fly = (e, ac, secs, fire, off = [30, 3, 0]) => {
+        const cam = new THREE.PerspectiveCamera(55, 16 / 9, 1, 50000);
+        let quads = 0;
+        for (let f = 0; f < Math.round(secs * 60); f++) {
+            ac.pos.addScaledVector(ac.vel, 1 / 60);
+            cam.position.copy(ac.pos).add(new THREE.Vector3(...off)); cam.lookAt(ac.pos); cam.updateMatrixWorld();
+            if (fire && f % 4 === 0) e.gun.fire(ac);
+            e.update(1 / 60, cam, fog, () => 0);
+            quads += e.gun.count;
+        }
+        return quads;
+    };
+
+    test('Effects carries the gun: fire() then update() draws the flash and lays gas; clear() stops it', () => seeded(21, () => {
+        fireLights.night = 0;
+        const e = stage(), ac = jet('fa18');
+        assert.ok(e.gun instanceof GunFX && e.gun.mesh.parent === e.scene);
+        const quads = fly(e, ac, 0.5, true);
+        assert.ok(quads > 60, `${quads} flash quads in half a second`);
+        assert.ok(e.smoke.count > 30, `${e.smoke.count} puffs of gas in the air`);
+        // gas is there at once (no fade-in at the port): the newest puff has already lived a little of its life
+        const i = e.smoke.count - 1;
+        assert.ok(e.smoke.life[i] < e.smoke.maxLife[i] * 0.92);
+        e.clear();
+        assert.equal(e.gun.active.length, 0); assert.equal(e.gun.mesh.visible, false); assert.equal(e.gun.ribbons.length, 0);
+        fireLights.night = 1;
+    }));
+
+    test('at speed the gas is a ribbon from the port: one a port, left to fade when the gun stops and used again', () => seeded(23, () => {
+        fireLights.night = 0;
+        const e = stage(), ac = jet('f16');
+        fly(e, ac, 0.5, true);
+        assert.equal(e.gun.ribbons.length, 1);
+        const r = e.gun.ribbons[0];
+        assert.equal(r.gunOwner, ac);
+        // it runs back from the port along the path flown: its points lie behind the port, up to its life's worth
+        const port = portWorld(ac), fwd = ac.getForward(new THREE.Vector3()), p = new THREE.Vector3();
+        let far = 0;
+        for (let k = 0; k < r.n; k++) {
+            const q = (r.head + k) % r.max;
+            p.set(r.px[q], r.py[q], r.pz[q]).sub(port);
+            const back = -p.dot(fwd);
+            assert.ok(back > -0.5 && p.addScaledVector(fwd, back).length() < 0.5, 'on the path behind the port');
+            far = Math.max(far, back);
+        }
+        assert.ok(far > 60 && far < 250 * 0.6 + 6, `the ribbon is ${far.toFixed(0)} m long`);
+        assert.ok(r.width < 0.3, 'thin');
+        // the gun stops: the ribbon is let go, fades, and the next burst (a second later) takes it up again
+        fly(e, ac, 1.0, false);
+        assert.equal(r.gunOwner, null); assert.equal(r.n, 0);
+        fly(e, ac, 0.3, true);
+        assert.equal(e.gun.ribbons.length, 1, 'the same ribbon');
+        assert.equal(r.gunOwner, ac);
+        // a pause too short for the smoke to clear: a second ribbon, not a bridge across the gap
+        fly(e, ac, 0.2, false);
+        fly(e, ac, 0.2, true);
+        assert.equal(e.gun.ribbons.length, 2);
+        // slow (taxiing): no ribbon, puffs only
+        const e2 = stage(), slow = jet('f16', 8);
+        fly(e2, slow, 0.5, true);
+        assert.equal(e2.gun.ribbons.length, 0); assert.ok(e2.smoke.count > 5);
+        // twenty jets firing near the camera: never more than a dozen ribbons
+        const e3 = stage(), many = [];
+        for (let k = 0; k < 20; k++) { const j = jet('f16'); j.pos.x += k * 15; many.push(j); }
+        const cam = new THREE.PerspectiveCamera(55, 16 / 9, 1, 50000);
+        for (let f = 0; f < 20; f++) {
+            for (const j of many) { j.pos.addScaledVector(j.vel, 1 / 60); e3.gun.fire(j); }
+            cam.position.copy(many[10].pos).add(new THREE.Vector3(0, 30, 60)); cam.lookAt(many[10].pos); cam.updateMatrixWorld();
+            e3.update(1 / 60, cam, fog, () => 0);
+        }
+        assert.equal(e3.gun.ribbons.length, 12);
+        fireLights.night = 1;
+    }));
+
+    test('a tracer lights 30 m out of the barrel and is fully alight by 100 m (it does not dazzle the cockpit)', () => {
+        const e = stage();
+        const round = (age) => ({ pos: new THREE.Vector3(0, 100, -age * 1050), vel: new THREE.Vector3(0, 0, -1050), life: 1.9 - age, t0: 1.9, tracer: true, color: [4, 2, 0.5] });
+        const drawn = (b) => { e.drawTracers([b], new THREE.Vector3(0, 100, 5)); return e.tracers.geometry.drawRange.count / 6; };
+        const bright = () => e.tracerCol[0];
+        fireLights.night = 0;
+        assert.equal(drawn(round(0.01)), 0, 'dark at 10 m');
+        assert.equal(drawn(round(0.028)), 0, 'dark at 29 m');
+        assert.equal(drawn(round(0.06)), 1);
+        const half = bright();
+        assert.equal(drawn(round(0.2)), 1);
+        const full = bright();
+        assert.ok(half > 0.3 * full && half < 0.7 * full, `half alight at 63 m (${half.toFixed(2)} of ${full.toFixed(2)})`);
+        // a round with no birth time kept is drawn as before
+        const old = round(0.01); delete old.t0;
+        assert.equal(drawn(old), 1);
+        fireLights.night = 1;
+    });
+});
