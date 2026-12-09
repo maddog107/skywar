@@ -349,3 +349,107 @@ export class Autopilot {
         if (along < -(t.kind === 'runway' ? t.goAround || 400 : 400)) { this.phase = 'transit'; this.leg = null; g.addFeed('GO AROUND', '#ffc23f'); p.gear = true; }
     }
 }
+
+// ── Holding the jet while the player watches a missile (game.js: K's camera, or a strike's: strikes.js) ──
+// The view is on the missile and the HUD is gone, so the stick isn't read (nothing builds up while it waits) and the
+// jet flies on as it was: wings level on its heading (or round in the gentle bank it had, up to 30°), at the height
+// it had, the throttle where it was (more only to keep it off the stall, and full power while it climbs away from
+// the ground: ai.js avoidTerrain, as the AI and the auto-land avoid it). In the air only: on the ground or a deck it
+// does nothing, and on approach (gear down, the auto-land / auto-takeoff flying) the camera isn't offered (update
+// says 'approach'). Coming back to the jet, the hold's controls blend into the pilot's over HOLD_BLEND s.
+const GENTLE_BANK = 30 * DEG, HOLD_BLEND = 0.7, HOLD_TURN = 0.6;
+export class CamHold {
+    constructor() {
+        this.ac = null; this.on = false; this.blend = 0; this.prevPress = false;
+        this.c = { pitch: 0, roll: 0, yaw: 0, throttle: 0 }; // (the hold's own stick, mixed into the jet's)
+        this.warn = { inc: 0, hp: 0, pull: false, stall: false, flame: false };
+    }
+
+    // Per frame from game.js updatePlayer, with the pilot's controls already in c (p.controls). watching: a missile
+    // camera is up; press: the stick or the trigger is in use; approach: gear down or another autopilot flying;
+    // pullUp: the ground warning. Returns 'hold' (the jet is held: c is the hold's), 'leave' (a fresh stick / trigger
+    // press or a new warning: back to the jet), 'approach' (not held here: close the camera) or null.
+    update(dt, p, c, { watching = false, press = false, approach = false, pullUp = false, now = 0 } = {}) {
+        if (this.ac !== p) { this.ac = p; this.on = false; this.blend = 0; }
+        const fresh = press && !this.prevPress;
+        this.prevPress = press;
+        let out = null;
+        if (watching && !p.onGround) {
+            const warned = this.on && this.newWarning(p, pullUp);
+            if (approach) out = 'approach';
+            else if (this.on && (fresh || warned)) out = 'leave';
+            else {
+                if (!this.on) this.engage(p, now, pullUp);
+                this.fly(dt, p, now);
+                c.pitch = this.c.pitch; c.roll = this.c.roll; c.yaw = this.c.yaw; c.throttle = this.c.throttle;
+                return 'hold';
+            }
+        }
+        if (this.on) { this.on = false; this.blend = 1; c.throttle = this.throttle; } // (the throttle as it was)
+        if (this.blend > 0) {
+            this.fly(dt, p, now);
+            const k = this.blend;
+            c.pitch += (this.c.pitch - c.pitch) * k; c.roll += (this.c.roll - c.roll) * k; c.yaw += (this.c.yaw - c.yaw) * k;
+            this.blend = Math.max(0, this.blend - dt / HOLD_BLEND);
+        }
+        return out;
+    }
+
+    engage(p, now = 0, pullUp = false) {
+        _v.set(1, 0, 0).applyQuaternion(p.qv); _v2.set(0, 1, 0).applyQuaternion(p.qv);
+        const bank = Math.atan2(-_v.y, _v2.y); // (+: right wing down)
+        this.on = true; this.blend = 0;
+        this.alt = p.pos.y;
+        this.bank = Math.abs(bank) <= GENTLE_BANK ? bank : 0;
+        this.heading(p);
+        this.throttle = p.controls.throttle;
+        // (low over flat ground it stays low: the clearance it keeps from the ground ahead is no more than it has)
+        this.minAGL = clamp((p.pos.y - Math.max(terrainHeight(p.pos.x, p.pos.z), 0)) * 0.6, 50, 150);
+        this.climbT = -99;
+        this.newWarning(p, pullUp);
+    }
+
+    // the heading to hold: the one it's on now
+    heading(p) {
+        const vh = Math.hypot(p.vel.x, p.vel.z);
+        if (vh > 1) { this.hx = p.vel.x / vh; this.hz = p.vel.z / vh; return; }
+        p.getForward(_v);
+        const fh = Math.hypot(_v.x, _v.z) || 1;
+        this.hx = _v.x / fh; this.hz = _v.z / fh;
+    }
+
+    // Something the pilot must see since the last look: a missile launched at him, a hit, the ground warning, a
+    // stall, a flameout (being locked on is left to the radar warner's tone: locks come and go)
+    newWarning(p, pullUp) {
+        const w = this.warn, inc = p.incoming ? p.incoming.length : 0;
+        const news = inc > w.inc || p.health < w.hp - 0.01 || (pullUp && !w.pull) || (!!p.stalling && !w.stall) || (!!p.flameout && !w.flame);
+        w.inc = inc; w.hp = p.health; w.pull = !!pullUp; w.stall = !!p.stalling; w.flame = !!p.flameout;
+        return news;
+    }
+
+    // the hold's controls for now, into this.c
+    fly(dt, p, now) {
+        const c = this.c;
+        c.throttle = this.throttle;
+        // the ground ahead first: climb away from it (full power), on whatever heading that takes, then hold that one
+        if (avoidTerrain(p, c, this.minAGL)) { this.climbT = now; this.heading(p); return; }
+        const V = Math.max(p.speed || p.vel.length(), 30);
+        // back to the held height (100 m off: ~5 s), climbing no steeper than the type does easily, sinking ≤ 6°; not
+        // sinking at all for 8 s after climbing away from a hill (it would only come back down onto it)
+        let gam = clamp((this.alt - p.pos.y) / (V * 5), -0.1, Math.min(0.15, climbGradient(p) * 0.6));
+        if (now - this.climbT < 8) gam = Math.max(gam, 0);
+        let hx = this.hx, hz = this.hz, cap = 0.5;
+        if (this.bank) {
+            // round in the bank it had: asked for more turn than that, steerToward holds the turn to that bank
+            const vh = Math.hypot(p.vel.x, p.vel.z) || 1, a = Math.sign(this.bank) * HOLD_TURN, ca = Math.cos(a), sa = Math.sin(a);
+            const x = p.vel.x / vh, z = p.vel.z / vh;
+            hx = x * ca - z * sa; hz = z * ca + x * sa;
+            cap = Math.abs(this.bank);
+        }
+        _v3.set(hx * Math.cos(gam), Math.sin(gam), hz * Math.cos(gam));
+        steerToward(p, _v3, c, 0.6, true, cap);
+        // never slow onto the stall: power up as it nears 1.2× its approach speed
+        const vMin = refSpeeds(p.spec).approach * 1.2;
+        if (V < vMin) c.throttle = Math.max(c.throttle, Math.min(this.throttle + (vMin - V) * 0.1, p.hasAB ? 0.9 : 1));
+    }
+}

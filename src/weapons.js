@@ -23,6 +23,8 @@ const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vect
 const _prev = new THREE.Vector3();
 // the station a store leaves from (Aircraft.releaseStore fills it: pylons.js) and the roll it leaves with
 const _stn = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), rail: false };
+const _peek = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), rail: false }; // (where the next bomb would leave: predictBomb)
+const _p0 = new THREE.Vector3(), _q0 = new THREE.Vector3();
 const _qt = new THREE.Quaternion(), _tw = new THREE.Vector3(), AXIS_Z = new THREE.Vector3(0, 0, 1);
 // A released store's mesh points along its flight path; `twist` (a roll about its own axis) keeps its fins where
 // they were on the pylon, so it leaves without a jump: the roll that takes "pointing along dir" to the attitude
@@ -1006,9 +1008,8 @@ export class Weapons {
     // Could a guided bomb released now reach `aim`? Its flight simulated at 10 Hz (the HUD's IN RANGE cue):
     // { ok, miss (m), tof (s) }
     bombReach(ac, W, aim) {
-        const up = ac.getUp(_s3);
-        const pos = (this._rp || (this._rp = new THREE.Vector3())).copy(ac.pos).addScaledVector(up, -2.2);
-        const vel = (this._rv || (this._rv = new THREE.Vector3())).copy(ac.vel).addScaledVector(up, -4);
+        const pos = this.bombStart(ac, 'gbu', this._rp || (this._rp = new THREE.Vector3()), this._rv || (this._rv = new THREE.Vector3()));
+        const vel = this._rv;
         const dt = 0.1;
         let t = 0;
         for (; t < 150; t += dt) {
@@ -1088,18 +1089,40 @@ export class Weapons {
         return this.busterGeo.clone();
     }
 
-    // Predict where a bomb released now would land (for the CCIP pipper); W: which bomb (its drag)
-    predictBomb(ac, out, W = WEAPONS.bomb) {
+    // Where a bomb of `kind` dropped now would start (into pos, and its velocity into vel): off the rack the next one
+    // hangs on (pylons.js, a peek: nothing leaves), else from under the belly, as dropBomb has it. Returns pos.
+    bombStart(ac, kind, pos, vel) {
         const up = ac.getUp(_v2);
-        const p = _v3.copy(ac.pos).addScaledVector(up, -2.2), v = _v4.copy(ac.vel).addScaledVector(up, -4);
-        const dt = 0.05;
+        const st = ac.releaseStore ? ac.releaseStore(kind === 'bomb' || !kind ? 'bomb' : kind, _peek, true) : null;
+        if (st) pos.copy(st.pos);
+        else pos.copy(ac.pos).addScaledVector(up, kind === 'buster' ? -2.6 : kind === 'moab' ? -3 : -2.2);
+        vel.copy(ac.vel).addScaledVector(up, -4);
+        return pos;
+    }
+
+    // Predict where a bomb released now would land (for the CCIP pipper); W: which bomb (its drag; by default the
+    // type's own of `kind`). It falls as updateBombs moves it: in steps of 0.05 s here, each point moved to where
+    // the game's own steps (the last frame's) would have it, (h - H) / 2 × the velocity gained so far, and the
+    // ground crossing found between two points, as updateBombs finds it
+    predictBomb(ac, out, W = null, kind = 'bomb') {
+        W = W || this.bombW(ac, kind);
+        const p = this.bombStart(ac, kind, _v3, _v4), v = _v4, v0 = _v1.copy(v);
+        const dt = 0.05, k = ((this.stepDt || 1 / 60) - dt) / 2;
+        const q = _q0, prev = _p0.copy(p);
+        let prevAbove = null;
         for (let t = 0; t < 40; t += dt) {
             v.y -= G * dt;
             v.multiplyScalar(1 - W.drag * dt);
             p.addScaledVector(v, dt);
-            if (p.y > 2100) continue; // above every mountain: skip the terrain query
-            const s = this.game.surfaceAt(p.x, p.z, p.y);
-            if (p.y <= s.h) return out.copy(p).setY(s.h);
+            q.copy(v).sub(v0).multiplyScalar(k).add(p);
+            if (q.y > 2100) { prev.copy(q); prevAbove = null; continue; } // above every mountain: skip the terrain query
+            const above = q.y - this.game.surfaceAt(q.x, q.z, q.y).h;
+            if (above <= 0) {
+                if (prevAbove === null) prevAbove = prev.y - this.game.surfaceAt(prev.x, prev.z, prev.y).h;
+                out.lerpVectors(prev, q, prevAbove > 0 ? prevAbove / (prevAbove - above) : 0);
+                return out.setY(this.game.surfaceAt(out.x, out.z, out.y + 2).h);
+            }
+            prev.copy(q); prevAbove = above;
         }
         return null;
     }
@@ -1141,7 +1164,12 @@ export class Weapons {
             if (b.pos.y > s.h && !hitShip && !onBuilding && b.life > 0) continue;
             // impact
             const at = b.pos.clone();
-            if (!hitShip && !onBuilding) at.y = s.h;
+            if (!hitShip && !onBuilding) {
+                // (in the ground: where its path went in during this step, not the point under it it reached; predictBomb)
+                const sink = s.h - b.pos.y;
+                if (sink > 0 && b.vel.y < 0 && b.life > 0) at.addScaledVector(b.vel, -Math.min(sink / (-b.vel.y * dt), 1) * dt);
+                at.y = s.h;
+            }
             const wet = s.water && !hitShip;
             if (b.kind === 'buster' && !wet && !hitShip && b.life > 0) {
                 // it punches straight in (through a roof, into the ground): a spurt of dust, and the fuse runs
@@ -1308,6 +1336,7 @@ export class Weapons {
     }
 
     update(dt) {
+        this.stepDt = dt; // (the bomb sight falls its bomb in the game's steps: predictBomb)
         this.updateBullets(dt);
         this.updateBombs(dt);
         if (this.bomblets.length) this.updateBomblets(dt);

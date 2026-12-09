@@ -915,7 +915,8 @@ export function syncStores(ac, near = true) {
 
 // The station a weapon of this class leaves from now (world space, into out: { pos, quat, rail }), and the store
 // hanging there leaves with it. null: nothing to say (not shown, or the type hangs none of this class and has no bay).
-export function releaseStore(ac, cls, out) {
+// peek: only say where the next one would leave from (the bomb sight, weapons.js predictBomb); nothing leaves.
+export function releaseStore(ac, cls, out, peek = false) {
     const v = ac.storesView;
     if (!v || !v.built || !cls) return null;
     const seq = v.seq[cls];
@@ -923,18 +924,20 @@ export function releaseStore(ac, cls, out) {
     if (seq && seq.length) {
         if (cls === 'rkt') {
             // out of the front of the next pod, tube after tube round its face
-            const s = seq[v.cycle++ % seq.length], r = s.pod ? s.pod.dia * 0.3 : 0.1, a = v.cycle * 2.4;
+            const n = v.cycle + 1;
+            if (!peek) v.cycle = n;
+            const s = seq[(n - 1) % seq.length], r = s.pod ? s.pod.dia * 0.3 : 0.1, a = n * 2.4;
             p = _v.set(s.pos.x + Math.cos(a) * r, s.pos.y + Math.sin(a) * r, s.pos.z - s.len / 2);
         } else if (v.shown[cls] > 0) {
-            const s = seq[--v.shown[cls]];
-            setShown(v, s, false);
+            const s = seq[v.shown[cls] - 1];
+            if (!peek) { v.shown[cls]--; setShown(v, s, false); }
             p = _v.copy(s.pos); rail = s.rail;
         }
     }
     if (!p) {
         // carried inside: out of a bay, or (a type with none) from where one hung
-        if (v.bay) p = _v.copy(v.bay[v.bayN++ % v.bay.length]);
-        else if (seq && seq.length && cls !== 'rkt') { const s = seq[v.cycle++ % seq.length]; p = _v.copy(s.pos); rail = s.rail; }
+        if (v.bay) p = _v.copy(v.bay[(peek ? v.bayN : v.bayN++) % v.bay.length]);
+        else if (seq && seq.length && cls !== 'rkt') { const s = seq[(peek ? v.cycle : v.cycle++) % seq.length]; p = _v.copy(s.pos); rail = s.rail; }
         else return null;
     }
     out.pos.copy(p).applyQuaternion(ac.quat).add(ac.pos);

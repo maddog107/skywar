@@ -129,6 +129,7 @@ export class HUD {
         this.drawNav(game);
         this.drawThreats(game);
         this.drawPanels(game);
+        if (missileView && p.alive && !game.spectating) this.drawCamNote(game); // (watching a missile: the hold's note)
         if (game.cameraMode !== 'cockpit') this.drawRadar(game);
         this.drawMessages(game);
         if (!game.spectating) this.drawWarnings(game); // (the held jet's warnings aren't what the camera's watching)
@@ -371,7 +372,7 @@ export class HUD {
         const ctx = this.ctx, p = game.player, cam = game.camera;
         const bombSlot = game.slotDef && game.slotDef.drop;
         if (bombSlot && !p.onGround) {
-            const hit = game.weapons.predictBomb(p, new THREE.Vector3(), game.weapons.bombW(p, game.slotDef.key));
+            const hit = game.weapons.predictBomb(p, new THREE.Vector3(), game.weapons.bombW(p, game.slotDef.key), game.slotDef.key);
             if (hit) {
                 const P = this.project(hit, cam, {});
                 if (P.front) {
@@ -909,6 +910,35 @@ export class HUD {
             ctx.fillText(msg, this.w / 2, this.h * 0.8, this.w - 30);
             if (pad) ctx.fillText(pad, this.w / 2, this.h * 0.8 + 20, this.w - 30);
         }
+    }
+
+    // Watching a missile (K, or a strike's camera): what the jet is doing meanwhile and the way back (game.js, the
+    // hold: autopilot.js CamHold); K's own missile: what it's after, how far and how long to go
+    drawCamNote(game) {
+        const ctx = this.ctx, held = game.camHold && game.camHold.on;
+        const key = game.input && game.input.touch && game.input.touch.active ? 'M-CAM' : 'K';
+        const lines = ['MISSILE CAMERA · ' + (held ? 'AUTOPILOT HOLDING · ' : '') + key + ' TO RETURN'];
+        const m = game.missileCam, t = m && m.target;
+        if (t && t.pos && t.alive !== false && game.weapons.missiles.includes(m)) {
+            const los = _v.subVectors(t.pos, m.pos), d = los.length();
+            const away = (t.vel ? t.vel.dot(los) : 0) / Math.max(d, 1);
+            let close = m.vel.dot(los) / Math.max(d, 1) - away;
+            if (m.W && m.age < (m.W.boost || 0)) close = Math.max(close, (m.W.speed || 0) * 0.75 - away); // (still boosting: it'll be faster)
+            const name = (t.isGround ? t.name : t.spec && t.spec.name) || t.name || 'TARGET';
+            lines.push(String(name).toUpperCase() + ' · ' + (d / 1000).toFixed(1) + ' KM' + (close > 5 ? ' · ' + Math.ceil(d / close) + ' S TO GO' : ''));
+        }
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.font = '700 15px "Share Tech Mono", ui-monospace, monospace';
+        let y = this.h * 0.2;
+        for (const s of lines) {
+            const w = Math.min(ctx.measureText(s).width + 20, this.w - 20);
+            ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(this.w / 2 - w / 2, y - 12, w, 24);
+            ctx.fillStyle = BLUE; ctx.fillText(s, this.w / 2, y, this.w - 30);
+            y += 26;
+            ctx.font = '600 13px "Share Tech Mono", ui-monospace, monospace';
+        }
+        ctx.restore();
     }
 
     // ── Ready Room: driving / walking ──
