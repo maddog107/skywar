@@ -124,11 +124,11 @@ export class HUD {
             this.drawGunsight(game);
         }
         if (p.alive && !missileView) this.drawControlAids(game);
-        else if (p.alive && !game.spectating) this.drawCamNote(game);
         this.drawTargets(game);
         this.drawNav(game);
         this.drawThreats(game);
         this.drawPanels(game);
+        if (missileView && p.alive && !game.spectating) this.drawCamNote(game); // (watching a missile: the hold's note)
         if (game.cameraMode !== 'cockpit') this.drawRadar(game);
         this.drawMessages(game);
         if (!game.spectating) this.drawWarnings(game); // (the held jet's warnings aren't what the camera's watching)
