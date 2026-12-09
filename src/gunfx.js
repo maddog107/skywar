@@ -185,7 +185,7 @@ export class GunFX {
                 // frame catches one or more (now and then none: the flicker), a slower gun leaves dark frames between
                 ac.gunFxAcc += look.real * dt;
                 let lit = 0;
-                if (ac.gunFxAcc >= 1) { lit = Math.min(ac.gunFxAcc | 0, 3); ac.gunFxAcc -= ac.gunFxAcc | 0; if (Math.random() < 0.1) lit = 0; }
+                if (ac.gunFxAcc >= 1) { lit = Math.min(ac.gunFxAcc | 0, 3); ac.gunFxAcc -= ac.gunFxAcc | 0; if (Math.random() < (lit > 1 ? 0.04 : 0.1)) lit = 0; }
                 const fwd = ac.getForward(_f);
                 const speed = ac.vel.length();
                 const mo = ac.model ? ac.model.position : null;
