@@ -123,6 +123,23 @@ for (let i = 0; i < N; i++) {
     quad(P3(a.rimL, a.yRim, a.z), P3(a.flL, a.yFl, a.z), P3(a.flR, a.yFl, a.z), P3(a.rimR, a.yRim, a.z));
     quad(P3(b.rimR, b.yRim, b.z), P3(b.flR, b.yFl, b.z), P3(b.flL, b.yFl, b.z), P3(b.rimL, b.yRim, b.z));
 }
+{   // a bulkhead behind the seat's shelf, up under the glass where the canopy closes down onto the spine (through the
+    // rear panes you looked into the spine's fairing from inside: sky again). An arch a little inside the glass's own
+    // cross-section there, facing forward.
+    const k0 = N - 2, s = prof[k0];
+    const pts = G.filter(p => Math.abs(p.z - s.z) <= dz * 0.9);
+    const cx = (s.rimL + s.rimR) / 2, BINS = 9, top = [];
+    for (let b = 0; b <= BINS; b++) {
+        const x = s.rimL + (s.rimR - s.rimL) * b / BINS, w = (s.rimR - s.rimL) / BINS;
+        const near = pts.filter(p => Math.abs(p.x - x) <= w);
+        const y = near.length ? Math.max(...near.map(p => p.y)) : s.yRim;
+        top.push(P3(cx + (x - cx) * 0.93, s.yRim + Math.max(0, y - s.yRim) * 0.93, s.z));
+    }
+    const base = P3(cx, s.yFl, s.z);
+    // (wound to face −z, toward the seat)
+    for (let b = 0; b < BINS; b++) tri(base, top[b], top[b + 1]);
+    tri(base, P3(s.flL, s.yFl, s.z), top[0]); tri(base, top[BINS], P3(s.flR, s.yFl, s.z));
+}
 const flat = (pos) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g; };
 const tub = flat(tubPos);
 

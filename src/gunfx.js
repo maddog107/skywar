@@ -25,10 +25,10 @@ const MAX = 192;               // flash quads a frame (a firing jet near the cam
 const NEAR = 450, MID = 1500;  // m: full effect · flash and a little gas · beyond: one sprite
 const GAS_PUFFS = { low: 0, medium: 2, high: 4, ultra: 6 }; // most puffs a port lays along its path in one frame
 const RIBBONS = 12;            // gas ribbons kept (one a firing port near the camera)
-const RIBBON = { max: 120, width: 0.15, life: 0.6, color: [0.5, 0.47, 0.42], alpha: 0.55, minDist: 1.6, widthGrow: 4.5 };
+const RIBBON = { max: 240, width: 0.22, life: 0.65, color: [0.44, 0.4, 0.34], alpha: 0.8, minDist: 0.8, widthGrow: 4 };
 
 const _p = new THREE.Vector3(), _q = new THREE.Vector3(), _f = new THREE.Vector3(), _o = new THREE.Vector3(), _v = new THREE.Vector3(), _d = new THREE.Vector3();
-const GAS0 = [0.4, 0.37, 0.32], GAS1 = [0.6, 0.58, 0.55], SPARK0 = [2.6, 1.6, 0.5], SPARK1 = [1.2, 0.4, 0.05];
+const GAS0 = [0.38, 0.35, 0.3], GAS1 = [0.58, 0.56, 0.53], SPARK0 = [2.6, 1.6, 0.5], SPARK1 = [1.2, 0.4, 0.05];
 const _c0 = [0, 0, 0], _c1 = [0, 0, 0];
 const LIGHT = { color: FIRE_COLORS.muzzle, core: 1.4, cloud: 0.15, glow: 0.25, flicker: 0, vel: null };
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -244,10 +244,10 @@ export class GunFX {
                         if (rib) rib.push(_q.copy(_p).addScaledVector(_o, 0.1 * g), fx.now);
                         // (a puff every 0.6 puff-widths of the path; the big guns' clouds are built of more, thinner
                         // puffs; beside a ribbon two a frame are enough)
-                        let n = Math.min(near ? (rib && g < 1.5 ? 2 : maxPuffs) : 1, Math.max(g > 1.5 ? 3 : 1, Math.ceil(step / (0.6 * g))));
+                        let n = Math.min(near ? (rib && g < 1.5 ? 2 : maxPuffs) : 1, Math.max(g > 1.5 ? 4 : 1, Math.ceil(step / (0.6 * g))));
                         // (a parked or slow jet makes a cloud: no need for more than a puff every other frame)
                         if (slow > 0.9 && Math.random() < 0.5) n = 0;
-                        const a0 = (near ? 0.5 : 0.6) * (g > 1.5 ? 0.6 : 1) * (0.8 + 0.2 * slow) * Math.min(1, 0.5 + 0.5 * step / (n || 1) / (0.6 * g));
+                        const a0 = 0.62 * (g > 1.5 ? 0.85 : 1) * (0.8 + 0.2 * slow) * Math.min(1, 0.5 + 0.5 * step / (n || 1) / (0.6 * g));
                         for (let i = 0; i < n; i++) {
                             const back = (i + Math.random()) / n;
                             _q.copy(_p).addScaledVector(ac.vel, -back * dt).addScaledVector(_o, 0.08 * g);

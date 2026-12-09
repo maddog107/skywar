@@ -1068,8 +1068,13 @@ export class Effects {
         for (let i = 0; i < bullets.length && n < this.maxTracers; i++) {
             const bl = bullets[i];
             if (!bl.tracer) continue;
+            // (a tracer's element lights a moment after the round has left the barrel: dark for its first ~30 m, fully
+            // alight by ~100 m, so it neither shows the gun nor dazzles the pilot firing it; its streak never reaches
+            // back past where it lit)
+            const age = bl.t0 > 0 ? bl.t0 - bl.life : 1;
+            if (age < 0.032) continue;
             a.copy(bl.pos);
-            b.copy(bl.pos).addScaledVector(bl.vel, -0.03);
+            b.copy(bl.pos).addScaledVector(bl.vel, -Math.min(0.03, age - 0.03));
             toCam.subVectors(camPos, a);
             const dist = toCam.length();
             side.subVectors(a, b).cross(toCam).normalize();
@@ -1080,10 +1085,6 @@ export class Effects {
             P[k + 6] = b.x + side.x * w * 0.4; P[k + 7] = b.y + side.y * w * 0.4; P[k + 8] = b.z + side.z * w * 0.4;
             P[k + 9] = b.x - side.x * w * 0.4; P[k + 10] = b.y - side.y * w * 0.4; P[k + 11] = b.z - side.z * w * 0.4;
             const c = bl.color;
-            // (a tracer's element lights a moment after the round has left the barrel: dark for its first ~30 m, fully
-            // alight by ~100 m, so it neither shows the gun nor dazzles the pilot firing it)
-            const age = bl.t0 > 0 ? bl.t0 - bl.life : 1;
-            if (age < 0.03) continue;
             const fade = Math.min(1, bl.life * 2) * (dist > 6000 ? 0 : 1 - dist / 6000) * glow * (age < 0.09 ? (age - 0.03) / 0.06 : 1);
             for (let v = 0; v < 2; v++) { C[k + v * 3] = c[0] * fade; C[k + v * 3 + 1] = c[1] * fade; C[k + v * 3 + 2] = c[2] * fade; }
             for (let v = 2; v < 4; v++) { C[k + v * 3] = c[0] * 0.15 * fade; C[k + v * 3 + 1] = c[1] * 0.1 * fade; C[k + v * 3 + 2] = c[2] * 0.05 * fade; }

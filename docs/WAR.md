@@ -1141,7 +1141,7 @@ entrance }), `ugSealed` (complex).
   which hang and billow. The GAU-8's leaves with the jet and is thrown ahead of the nose before it sweeps back.
   Gas at the port is there at once (`ParticleSystem.emit`'s last argument, `age0`: no fade-in). Sparks (burning
   grains) from `effects.sparks`.
-- **Light**: `fireLights.keep(ac, ...)` by the port while it fires, flaring with each flash (45 cd for an M61 at
+- **Light**: `fireLights.keep(ac, ...)` by the port while it fires, flaring with each flash (30 cd for an M61 at
   night, a fifth of that by day). The 1800 cd flash weathersys.js used to set off at the nose with every round the
   game fired is gone (it whited out the airframe and the gas, by day too).
 - **Tracers** (effects.js `drawTracers`): a round's tracer lights 30 m out of the barrel and is fully alight by 100 m,
