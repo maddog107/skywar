@@ -215,8 +215,8 @@ export class Weapons {
             }
         }
         this.game.events.emit('gunfire', ac);
-        // muzzle flash (a shotgun blast's is a ball of fire)
-        this.game.effects.fire.emit(_v3.copy(ac.pos).addScaledVector(fwd, ac.spec.length * 0.5), ac.vel, 0.05, P > 1 ? 3 : 1.8, 0.6, [6, 5, 3], [3, 1.5, 0.5], 1, 0, 0, 0);
+        // the flash at the gun's port, its gas and its light (gunfx.js)
+        this.game.effects.gun.fire(ac);
         return shot;
     }
 

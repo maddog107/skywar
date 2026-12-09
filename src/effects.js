@@ -20,6 +20,7 @@ import { SKY_LUT_GLSL, SKY_LUT_U } from './atmosphere.js'; // the haze's colour 
 import { splitTwoSided } from './meshmerge.js';
 import { WaterFX, explosionKg } from './splash.js'; // what hits the water: spouts, columns, slicks (splash.js)
 import { FlipbookSystem, FLIPBOOK_EVENTS, FLIPBOOK_MIN_SIZE, fireballSpec } from './flipbook.js'; // simulated fireballs
+import { GunFX } from './gunfx.js'; // a cannon firing: the flash at its port, the gas, the light
 
 // Squash HDR colours from other systems (muzzle flashes of ~6) into a soft knee that tops out ~2.4:
 // hot enough to bloom, not enough to blow a white halo over half the screen. Keeps the hue.
@@ -583,6 +584,7 @@ export class Effects {
         // rounds, shells, bombs, missiles and wrecks into the water (splash.js; its particles are made on first use)
         this.game = null; // (game.js: the wake map, the ocean, the audio and the camera the splashes reach)
         this.water = new WaterFX(this);
+        this.gun = new GunFX(this); // (weapons.js fireGun → gun.fire; drawn from update)
         // Pooled additive sprites: explosion flashes and shockwave rings
         this.flashTex = makeFlashTexture();
         this.ringTex = makeRingTexture();
@@ -1173,6 +1175,7 @@ export class Effects {
         this.updateEmitters(dt);
         this.water.update(dt, camera, fog);
         if (this.shockPass) this.shockPass.update(dt);
+        this.gun.update(dt, camera, fog);
         this.smoke.update(dt, fog, this.wind);
         this.flame.update(dt, fog, this.wind);
         for (const k in this.books) this.books[k].update(dt, camera, fog, this.wind, fireLights);
@@ -1234,6 +1237,7 @@ export class Effects {
         this.smoke.clear(); this.fire.clear(); this.flame.clear(); this.sparks.clear();
         for (const k in this.books) this.books[k].clear();
         this.water.clear();
+        this.gun.clear();
         this.trails.forEach(t => t.dispose()); this.trails = [];
         this.debris.forEach(d => this.scene.remove(d.mesh)); this.debris = [];
         this.landed.forEach(m => this.scene.remove(m)); this.landed = [];
