@@ -1100,7 +1100,7 @@ export class Aircraft {
         if (near || this.storesView) syncStores(this, near);
     }
     // where a weapon of this class starts from: its station (pylons.js), or null to drop it from under the wing
-    releaseStore(cls, out) { return releaseStore(this, cls, out); }
+    releaseStore(cls, out, peek = false) { return releaseStore(this, cls, out, peek); }
 
     // Level of detail: a jet other than the player's that is small on screen (under ~12 px long at the camera's current
     // field of view, so a zoomed targeting pod still sees the real one) is drawn with its far version (farmodel.js:

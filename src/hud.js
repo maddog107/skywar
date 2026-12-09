@@ -370,7 +370,7 @@ export class HUD {
         const ctx = this.ctx, p = game.player, cam = game.camera;
         const bombSlot = game.slotDef && game.slotDef.drop;
         if (bombSlot && !p.onGround) {
-            const hit = game.weapons.predictBomb(p, new THREE.Vector3(), game.weapons.bombW(p, game.slotDef.key));
+            const hit = game.weapons.predictBomb(p, new THREE.Vector3(), game.weapons.bombW(p, game.slotDef.key), game.slotDef.key);
             if (hit) {
                 const P = this.project(hit, cam, {});
                 if (P.front) {
