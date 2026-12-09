@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { AIRCRAFT } from './config.js';
-import { segmentModel, regionAt } from './damage.js';
+import { segmentModel, regionAt, prepareCaps } from './damage.js';
 import { cutSurfaces } from './surfaces.js';
 import { extractRigParts, attachRigParts, refuelTemplate, REFUEL } from './rigparts.js';
 import { weldGeometry, splitTwoSided, drawsTwice } from './meshmerge.js';
@@ -219,6 +219,14 @@ export function stripBakedStores(holder, id) {
     return removed;
 }
 
+// A material the file marks as blended although nothing of it is see-through (full opacity, no transmission, not a
+// pane of glass): from now on a solid, written to depth. True when it was one.
+export function blendedSolid(m, glass) {
+    if (!m.transparent || m.opacity < 1 || m.transmission > 0 || glass) return false;
+    m.transparent = false; m.depthWrite = true;
+    return true;
+}
+
 const cache = {};
 
 export async function preloadModels(onProgress) {
@@ -285,6 +293,11 @@ function normaliseGLTF(root, id, info) {
                 // KHR_materials_transmission makes three.js re-render every opaque object into a
                 // transmission target each frame: plain transparency looks the same on a canopy
                 const glass = m.transmission > 0 || (m.transparent && m.opacity < 1) || /glass|canopy|cockpit|window/i.test(m.name || '');
+                // An airframe exported as "blended" at full opacity would be drawn with the glass, without writing depth:
+                // its far side shows through its near side, and clouds and haze are drawn over it (a see-through jet).
+                // tools/aircraft/blended.mjs repairs such a file (tests/airframes.test.mjs keeps them repaired); a new
+                // model that slips through is at least drawn as a solid
+                if (blendedSolid(m, glass)) console.warn('[models]', id, 'material', m.name, 'is blended at full opacity: drawn as a solid (run tools/aircraft/blended.mjs)');
                 // a dark painted skin with markings that must survive a livery (MODEL_FILES livery: 'regrey')
                 if (info.livery === 'regrey' && m.map && !glass) m.userData.liveryRegrey = true;
                 if (m.transmission > 0) {
@@ -652,6 +665,8 @@ function ensureSurfaces(id) {
     if (!src || src.surfacesCut) return;
     src.surfacesCut = true;
     try { cutSurfaces(src.object, id, AIRCRAFT[id].length); } catch (e) { console.warn('[models] could not cut surfaces for', id, e); }
+    // the torn ends its sections show when one is shot off (damage.js: worked out now, hung on a jet when it loses one)
+    try { prepareCaps(id, src.object); } catch (e) { console.warn('[models] could not cap the sections of', id, e); }
     weldModel(src.object); // (the cut needs the segmented soup; every copy shares the welded geometry from here on)
     splitTwoSidedAll(src.object);
 }

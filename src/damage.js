@@ -141,6 +141,161 @@ export function segmentModel(holder, length) {
     return out;
 }
 
+// ── Caps: the torn ends of a broken airframe ──
+// segmentModel shares the skin's triangles out between the sections, so where two sections meet both end in an open
+// edge: with a wing or the tail gone you would look into a hollow shell (and, where the skin is one-sided, straight
+// through it). addCaps closes every such edge, once per type: the edges between triangles of different sections are
+// chained into rings (the airframe's cross-section there, stair-stepped along the triangles) and each ring is filled
+// with a fan of dark, charred metal, one copy in each of the two sections. A whole airframe carries no caps at all
+// (inside it they would only cost a draw each): the rings are worked out once per type (prepareCaps, while the menu
+// is up; or at a type's first loss), a jet gets its cap meshes when it first loses a section (Wreckage.detach), and
+// showCaps turns on the ones that have come into the open.
+let _capMat = null;
+function capMaterial() {
+    if (!_capMat) {
+        _capMat = new THREE.MeshStandardMaterial({ color: 0x17171a, roughness: 0.92, metalness: 0.15, side: THREE.DoubleSide });
+        _capMat.name = 'torn_end';
+        _capMat.userData.noPaint = true; // (liveries leave it alone)
+    }
+    return _capMat;
+}
+const Q = 500; // welding grid for the rings: 2 mm
+// The caps of a segmented model (its sections all in place): [{ region, facing, geometry }], each geometry in its
+// section's own space. Rings smaller than minSize m across are left (a seam, a rivet: nothing to see into).
+export function capGeometries(root, minSize = 0.25) {
+    const out = [];
+    const groups = root.children.filter(c => c.userData.region);
+    if (groups.length < 2) return out;
+    root.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), m = new THREE.Matrix4(), v = new THREE.Vector3();
+    const ids = new Map(), P = [];               // welded vertices (root space): key → id; positions
+    const first = new Map();                     // edge → the section of the first triangle on it (+1)
+    const edges = [];                            // edges between two sections: a, b, section 1, section 2
+    const vid = () => {
+        const key = (Math.round(v.x * Q) + 65536) * 17179869184 + (Math.round(v.y * Q) + 65536) * 131072 + (Math.round(v.z * Q) + 65536);
+        let id = ids.get(key);
+        if (id === undefined) { id = P.length / 3; ids.set(key, id); P.push(v.x, v.y, v.z); }
+        return id;
+    };
+    const tv = [0, 0, 0];
+    groups.forEach((grp, gi) => {
+        grp.traverse((o) => {
+            if (!o.isMesh || o.userData.cap || !o.geometry.attributes.position) return;
+            const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+            if (!mat || mat.transparent) return; // (glass has no thickness to close)
+            m.multiplyMatrices(inv, o.matrixWorld);
+            const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count;
+            for (let t = 0; t + 2 < n; t += 3) {
+                for (let k = 0; k < 3; k++) { v.fromBufferAttribute(pos, idx ? idx.getX(t + k) : t + k).applyMatrix4(m); tv[k] = vid(); }
+                for (let k = 0; k < 3; k++) {
+                    const a = tv[k], b = tv[(k + 1) % 3];
+                    if (a === b) continue;
+                    const key = a < b ? a * 2097152 + b : b * 2097152 + a;
+                    const f = first.get(key);
+                    if (f === undefined) first.set(key, gi + 1);
+                    else if (f > 0 && f !== gi + 1) { edges.push(a, b, f - 1, gi); first.set(key, -1); }
+                }
+            }
+        });
+    });
+    // the edges of each pair of sections, chained end to end into rings
+    const pairs = new Map();
+    for (let e = 0; e < edges.length; e += 4) {
+        const lo = Math.min(edges[e + 2], edges[e + 3]), hi = Math.max(edges[e + 2], edges[e + 3]), key = lo * 8 + hi;
+        let p = pairs.get(key);
+        if (!p) pairs.set(key, p = { lo, hi, list: [] });
+        p.list.push(edges[e], edges[e + 1]);
+    }
+    for (const { lo, hi, list } of pairs.values()) {
+        const at = new Map(); // vertex → its edges (indices into list / 2)
+        for (let e = 0; e < list.length; e += 2) for (const q of [list[e], list[e + 1]]) { let a = at.get(q); if (!a) at.set(q, a = []); a.push(e); }
+        const used = new Uint8Array(list.length / 2), fan = [];
+        for (let e0 = 0; e0 < list.length; e0 += 2) {
+            if (used[e0 / 2]) continue;
+            // walk from this edge both ways until the ring closes or the chain ends
+            const ring = [list[e0], list[e0 + 1]];
+            used[e0 / 2] = 1;
+            for (let pass = 0; pass < 2; pass++) {
+                for (;;) {
+                    const tip = ring[ring.length - 1];
+                    let next = -1;
+                    for (const e of at.get(tip)) if (!used[e / 2]) { next = e; break; }
+                    if (next < 0) break;
+                    used[next / 2] = 1;
+                    ring.push(list[next] === tip ? list[next + 1] : list[next]);
+                }
+                ring.reverse();
+            }
+            if (ring.length < 3) continue;
+            if (ring[0] === ring[ring.length - 1]) ring.pop();
+            let cx = 0, cy = 0, cz = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+            for (const q of ring) {
+                const x = P[q * 3], y = P[q * 3 + 1], z = P[q * 3 + 2];
+                cx += x; cy += y; cz += z;
+                if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+            }
+            if (Math.hypot(x1 - x0, y1 - y0, z1 - z0) < minSize) continue;
+            cx /= ring.length; cy /= ring.length; cz /= ring.length;
+            for (let i = 0; i < ring.length; i++) {
+                const a = ring[i], b = ring[(i + 1) % ring.length];
+                fan.push(cx, cy, cz, P[a * 3], P[a * 3 + 1], P[a * 3 + 2], P[b * 3], P[b * 3 + 1], P[b * 3 + 2]);
+            }
+        }
+        if (!fan.length) continue;
+        for (const [gi, other] of [[lo, hi], [hi, lo]]) {
+            const grp = groups[gi];
+            const arr = new Float32Array(fan);
+            // (into the section's own space: its meshes sit about its pivot)
+            grp.updateMatrix();
+            m.copy(grp.matrix).invert();
+            for (let i = 0; i < arr.length; i += 3) { v.set(arr[i], arr[i + 1], arr[i + 2]).applyMatrix4(m); arr[i] = v.x; arr[i + 1] = v.y; arr[i + 2] = v.z; }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+            geo.computeVertexNormals();
+            geo.computeBoundingSphere();
+            out.push({ region: grp.userData.region, facing: groups[other].userData.region, geometry: geo });
+        }
+    }
+    return out;
+}
+
+// Hang a model's caps on its sections (hidden): `list` from capGeometries of a model of the same type, or worked
+// out here. sections: the model (its section groups are its children) or { name: group }. Returns how many.
+export function addCaps(sections, list = null) {
+    const regions = sections.isObject3D ? Object.fromEntries(sections.children.filter(c => c.userData.region).map(c => [c.userData.region, c])) : sections;
+    if (!list) list = sections.isObject3D ? capGeometries(sections) : [];
+    let n = 0;
+    for (const c of list) {
+        const g = regions[c.region];
+        if (!g) continue;
+        const cap = new THREE.Mesh(c.geometry, capMaterial());
+        cap.name = 'cap';
+        cap.userData.cap = c.facing;
+        cap.castShadow = true; cap.receiveShadow = true;
+        cap.visible = false;
+        g.add(cap);
+        n++;
+    }
+    return n;
+}
+
+// a type's caps, kept for every jet of it (models.js works them out ahead of time on the type's own model)
+const capCache = new Map();
+export function prepareCaps(type, root) {
+    if (!capCache.has(type)) capCache.set(type, capGeometries(root));
+    return capCache.get(type);
+}
+
+// Show the caps that are in the open: all of a section that has left, and on the others the ones that faced it.
+// regions: { name: group } (aircraft.regions), lost: Set of the sections that have left
+export function showCaps(regions, lost) {
+    for (const r in regions) {
+        const g = regions[r];
+        if (!g) continue;
+        for (const c of g.children) { const o = c.userData.cap; if (o) c.visible = lost.has(r) || lost.has(o); }
+    }
+}
+
 // ── Parachute ──
 // Striped gores with a seam down each suspension line and a darker band at the skirt
 function chuteTexture() {
@@ -249,8 +404,15 @@ export class Wreckage {
     detach(ac, region, strength = 1) {
         const g = ac.regions && ac.regions[region];
         if (!g || !g.parent) return null;
+        // its torn end, and the one it leaves on the airframe (the jet's caps are made at its first loss, while its
+        // sections are still together)
+        if (!ac.capsMade && ac.model) {
+            ac.capsMade = true;
+            try { addCaps(ac.regions, ac.type ? (ac.lostRegions.size ? capCache.get(ac.type) : prepareCaps(ac.type, ac.model)) : capGeometries(ac.model)); } catch (e) { console.warn('[damage] no caps for', ac.type, e); }
+        }
         this.game.scene.attach(g); // keeps world transform
         ac.lostRegions.add(region);
+        showCaps(ac.regions, ac.lostRegions);
         const outward = _v.copy(g.position).sub(ac.pos);
         if (outward.lengthSq() < 0.01) outward.set(rand(-1, 1), rand(-1, 1), rand(-1, 1));
         outward.normalize();

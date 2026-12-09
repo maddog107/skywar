@@ -49,7 +49,7 @@ const HOLE_PX = +(args.holepx || 12); // a connected see-through patch this big 
 async function pageSetup(S) {
     const THREE = await import('three');
     const at = (f) => new URL('src/' + f, location.href).href;
-    const [{ Aircraft }, pyl, far, cfg] = await Promise.all([import(at('aircraft.js')), import(at('pylons.js')), import(at('farmodel.js')), import(at('config.js'))]);
+    const [{ Aircraft }, pyl, far, cfg, dmg] = await Promise.all([import(at('aircraft.js')), import(at('pylons.js')), import(at('farmodel.js')), import(at('config.js')), import(at('damage.js'))]);
     const game = window.skywar.game, renderer = window.skywar.renderer;
     const scene = new THREE.Scene();
     scene.environment = game.scene.environment; scene.environmentIntensity = game.scene.environmentIntensity ?? 1;
@@ -67,7 +67,7 @@ async function pageSetup(S) {
     const flat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     const dirs = [];
     for (const y of [1, 0, -1]) for (const z of [-1, 0, 1]) for (const x of [-1, 0, 1]) if (x || y || z) dirs.push([x, y, z]);
-    window.__holes = { THREE, Aircraft, pyl, far, cfg, game, renderer, scene, cam, rt, facing, flat, dirs, S, bufN: new Uint8Array(S * S * 4), bufF: new Uint8Array(S * S * 4), bufG: new Uint8Array(S * S * 4), bufO: new Uint8Array(S * S * 4), stack: new Int32Array(S * S), seen: new Uint8Array(S * S) };
+    window.__holes = { THREE, Aircraft, pyl, far, cfg, dmg, game, renderer, scene, cam, rt, facing, flat, dirs, S, bufN: new Uint8Array(S * S * 4), bufF: new Uint8Array(S * S * 4), bufG: new Uint8Array(S * S * 4), bufO: new Uint8Array(S * S * 4), stack: new Int32Array(S * S), seen: new Uint8Array(S * S) };
     return Object.keys(cfg.AIRCRAFT);
 }
 
@@ -89,11 +89,14 @@ async function pageMeasure({ id, states, sheets, holePx, cell }) {
         return !m || m.isShaderMaterial || m.blending === THREE.AdditiveBlending;
     };
     const matsOf = (o) => (Array.isArray(o.material) ? o.material : [o.material]);
-    // glass: blended and not fully opaque. "blended solids": blended at full opacity (meant to be solid)
-    const isGlass = (o) => matsOf(o).some(m => m.transparent && m.opacity < 0.99);
+    // glass: blended and not fully opaque, or blended and named as glass (its panes are in its texture's alpha).
+    // "blended solids": anything else blended at full opacity (meant to be solid)
+    const glassMat = (m) => m.transparent && (m.opacity < 0.99 || /glass|canopy|window/i.test(m.name || ''));
+    const isGlass = (o) => matsOf(o).some(glassMat);
+    // (what the game has hidden stays hidden: stowed flap wells, the caps of sections that are still attached)
     const classify = () => {
         const L = { fx: [], glass: [], solid: [] };
-        ac.root.traverse((o) => { if (o.isMesh || o.isSprite) (isFx(o) ? L.fx : isGlass(o) ? L.glass : L.solid).push(o); });
+        ac.root.traverse((o) => { if ((o.isMesh || o.isSprite) && o.visible) (isFx(o) ? L.fx : isGlass(o) ? L.glass : L.solid).push(o); });
         return L;
     };
 
@@ -186,7 +189,7 @@ async function pageMeasure({ id, states, sheets, holePx, cell }) {
 
     // blended-at-full-opacity materials drawn as solids (for `sort`)
     const blendedSolid = [];
-    ac.root.traverse((o) => { if (o.isMesh && !isFx(o)) for (const m of matsOf(o)) if (m.transparent && m.opacity >= 0.99 && !blendedSolid.includes(m)) blendedSolid.push(m); });
+    ac.root.traverse((o) => { if (o.isMesh && !isFx(o)) for (const m of matsOf(o)) if (m.transparent && !glassMat(m) && !blendedSolid.includes(m)) blendedSolid.push(m); });
     const asSolid = (on) => { for (const m of blendedSolid) { m.transparent = !on; m.depthWrite = on; m.needsUpdate = true; } };
 
     const view = (L, pos, target, up, fov, k, rows, label, wantSheet) => {
@@ -302,20 +305,26 @@ async function pageMeasure({ id, states, sheets, holePx, cell }) {
     if (want('dmg') || want('piece')) {
         W.pyl.syncStores(ac, false);
         const regs = Object.keys(ac.regions);
+        // (the torn ends: hung on a jet when it first loses a section, Wreckage.detach)
+        if (W.dmg.prepareCaps) W.dmg.addCaps(ac.regions, W.dmg.prepareCaps(ac.type, ac.model));
         if (want('dmg')) for (const r of ['wingL', 'tail', 'nose']) {
             if (!ac.regions[r]) continue;
             ac.regions[r].visible = false;
+            if (W.dmg.showCaps) W.dmg.showCaps(ac.regions, new Set([r])); // (as Wreckage.detach does)
             run('dmg-' + r, (sh) => sphereViews('dmg-' + r, sh, cleanSph));
             ac.regions[r].visible = true;
+            if (W.dmg.showCaps) W.dmg.showCaps(ac.regions, new Set());
         }
         if (want('piece')) for (const r of regs) {
             for (const q of regs) ac.regions[q].visible = q === r;
+            if (W.dmg.showCaps) W.dmg.showCaps(ac.regions, new Set([r]));
             const others = []; // (gear legs, hook: direct children of the model that are not sections)
             for (const c of ac.model.children) if (!c.userData.region && c.visible) { others.push(c); c.visible = false; }
             run('piece-' + r, (sh) => sphereViews('piece-' + r, sh));
             for (const c of others) c.visible = true;
         }
         for (const q of regs) ac.regions[q].visible = true;
+        if (W.dmg.showCaps) W.dmg.showCaps(ac.regions, new Set());
     }
     // put everything back and free the jet
     W.pyl.disposeStores(ac);
