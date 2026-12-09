@@ -193,3 +193,31 @@ $B -b -P $I -- b747_prep.glb models/aircraft/b747.glb --nose -Y --weld 35 --pain
 The 747 keeps its frame (the flaps and spoilers in `src/surfacedefs.js` still fit); the fuselage texture is 4096×1024
 (windows and doors are the model's own geometry). `tests/westernac.test.mjs` checks each model's shape against the real
 aircraft, its paint, rig points, surfaces, stores and credits.
+
+# See-through checks (every model, after any import)
+
+A model can look right in Blender and still be see-through in the game. Three things did it (December 2026):
+
+- **A blended airframe.** A material exported with `alphaMode: BLEND` at full opacity is drawn by three.js in the
+  transparent pass, without writing depth: the jet's far side shows through its near side from some angles, and the
+  clouds and the haze (drawn afterwards, by depth) are drawn over it. The Typhoon's single material was one (its
+  canopy is in the texture's alpha), and one material each of the A-10 and the MQ-9.
+  `node tools/aircraft/blended.mjs` lists such materials; `--fix <name>` repairs the file in place (opaque, or the
+  see-through triangles split off into `<material>_Glass`), `--fix <name>:opaque` never splits (the MQ-9's stores are
+  stripped by material name), `--fix <name>:solid=<material>` makes a see-through material solid (the 737's
+  wing-root lenses had nothing behind them). models.js also draws any such material as a solid and warns.
+- **A canopy over a hole.** The Rafale's fuselage is a one-sided shell with no cockpit under the glass: from above
+  you looked in through the canopy and out through the belly. `node tools/aircraft/interior.mjs rafale` added a tub
+  hung from the canopy's sill (lined up behind the canopy's rail, closed by a bulkhead behind the seat), an ejection
+  seat and a pilot (materials `Tub_Interior`, `Pilot_Seat`, `Pilot_Suit`, `Pilot_Helmet`). It runs on the file as
+  imported, once (it refuses a file that already has a tub).
+- **A section shot off.** damage.js closes the cut with a dark cap (`capGeometries`); nothing to do per model.
+
+To check a model (or all of them) in the game's own renderer, from 26 directions, gear up and down, close round the
+canopy, the far version and every damage state:
+
+    node tools/aircraft/holes.mjs --url http://localhost:8080/ --types <id>|all --out /tmp/holes --sheets offenders
+
+`hole` must be 0 (a few pixels on an edge are rasterisation), `sort` must be 0, and the sheets show where. Then add
+the model's see-through and one-sided materials to the reviewed lists in `tests/airframes.test.mjs` (it fails until
+you do), which also checks windings against normals and that something is drawn under every canopy.

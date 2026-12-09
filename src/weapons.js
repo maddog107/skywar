@@ -217,8 +217,8 @@ export class Weapons {
             }
         }
         this.game.events.emit('gunfire', ac);
-        // muzzle flash (a shotgun blast's is a ball of fire)
-        this.game.effects.fire.emit(_v3.copy(ac.pos).addScaledVector(fwd, ac.spec.length * 0.5), ac.vel, 0.05, P > 1 ? 3 : 1.8, 0.6, [6, 5, 3], [3, 1.5, 0.5], 1, 0, 0, 0);
+        // the flash at the gun's port, its gas and its light (gunfx.js)
+        this.game.effects.gun.fire(ac);
         return shot;
     }
 
@@ -234,7 +234,7 @@ export class Weapons {
     newBullet(pos, vel, owner, damage, life, tracer, color) {
         const b = this.bulletPool.pop() || { pos: new THREE.Vector3(), vel: new THREE.Vector3(), pooled: true };
         b.pos.copy(pos); b.vel.copy(vel);
-        b.owner = owner; b.team = owner.team; b.damage = damage; b.life = life; b.tracer = tracer; b.color = color;
+        b.owner = owner; b.team = owner.team; b.damage = damage; b.life = b.t0 = life; b.tracer = tracer; b.color = color;
         b.flak = false; b.fuse = 0; b.small = false; b.def = null; b.whizzed = false; b.cal = 0; b.rep = 0; b.skips = 0;
         this.bullets.push(b);
         return b;

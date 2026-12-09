@@ -1124,6 +1124,35 @@ entrance }), `ugSealed` (complex).
   surfaces (a quarter by day), 0 / 0 / 4 / 8 in the clouds, 0 / 4 / 6 / 8 glowing in the air. The FLIR sees none.
 - Custom shaders: `FIRE_VIEW_GLSL` / `FIRE_WORLD_GLSL` + `fireUniforms()` (smoke, trails and the sea use them).
 
+### A cannon firing (gunfx.js, gunports.js)
+- `weapons.fireGun` calls `effects.gun.fire(ac)` when rounds leave (the player, the AI, multiplayer puppets alike);
+  `effects.update` draws it. The rounds, the tracers and the sound are untouched: only what the gun looks like.
+- **Where**: `gunports.js` `GUN_PORTS[type]`, the muzzle(s) of each armed type in fractions of its length, a few
+  centimetres off the skin of its model, with the way the skin faces there (the F-16's M61 beside the cockpit on
+  the left, the F/A-18's on top of the nose, the A-10's out of the nose a little left, the MiG-29's left wing root,
+  the Flankers' right, twin guns on both sides). A new armed type needs an entry (tests/gunfx.test.mjs fails
+  without one, and checks it against the model file: on the skin, open air beside it, a clear bore ahead).
+- **The flash**: tongues of flame along the bore from the port and a small uneven burst round it, drawn afresh every
+  frame the gun flashes (one instanced mesh, at most 192 quads, nothing kept from frame to frame). It flickers at the
+  real gun's rate, not the game's: an M61's 100 rounds a second run together with a dark frame now and then, a
+  single-barrel 30 mm strobes. Small by day, about twice the size and brightness at night; dimmed when the eye is
+  within a few metres (the cockpit).
+- **Gas**: grey-brown smoke left in the air where the port was, so it streams back along the fuselage. Above
+  50 m/s the stream is a ribbon (an effects.js `Trail` pushed from the port every frame; a dozen are kept and used
+  again once their smoke has gone) with a few `effects.smoke` puffs breaking off it; slow or parked it is puffs alone,
+  which hang and billow. The GAU-8's leaves with the jet and is thrown ahead of the nose before it sweeps back.
+  Gas at the port is there at once (`ParticleSystem.emit`'s last argument, `age0`: no fade-in). Sparks (burning
+  grains) from `effects.sparks`.
+- **Light**: `fireLights.keep(ac, ...)` by the port while it fires, flaring with each flash (30 cd for an M61 at
+  night, a fifth of that by day). The 1800 cd flash weathersys.js used to set off at the nose with every round the
+  game fired is gone (it whited out the airframe and the gas, by day too).
+- **Tracers** (effects.js `drawTracers`): a round's tracer lights 30 m out of the barrel and is fully alight by 100 m,
+  as a real one's does: it no longer draws a ball of light in front of the windscreen from the cockpit, nor a bar of
+  it across a close side view. The rounds themselves are unchanged.
+- **Cost**: beyond 450 m one tongue, the burst and a puff a frame; beyond 1.5 km one sprite, kept a couple of pixels
+  wide (who is shooting still shows). Quality 'low': the tongue and the burst only (fewer pixels than the one big
+  sprite they replace), no gas, sparks or light.
+
 ## Airbases (`game.bases`, src/bases.js)
 
 The military fields (home, enemy, Miramar; the civil airport only gets the lighting) are live installations. The

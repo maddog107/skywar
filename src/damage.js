@@ -141,6 +141,184 @@ export function segmentModel(holder, length) {
     return out;
 }
 
+// ── Caps: the torn ends of a broken airframe ──
+// segmentModel shares the skin's triangles out between the sections, so where two sections meet both end in an open
+// edge: with a wing or the tail gone you would look into a hollow shell (and, where the skin is one-sided, straight
+// through it). The caps close those edges. For each section, the edges it shares with triangles of other sections
+// are gathered into rings (the airframe's cross-section there, stair-stepped along the triangles: round a wing root,
+// or round a tail that borders the centre and both wings; edges that share a vertex or lie within a few centimetres
+// belong together, so a skin with cracks in it still gives whole rings), and each ring is filled with a fan of dark,
+// charred metal from its middle. A whole airframe carries no caps at all (inside it they would only cost a draw
+// each): the rings are worked out once per type (prepareCaps, while the menu is up; or at a type's first loss), a
+// jet gets its cap meshes when it first loses a section (Wreckage.detach), and showCaps turns on the ones that have
+// come into the open.
+let _capMat = null;
+function capMaterial() {
+    if (!_capMat) {
+        _capMat = new THREE.MeshStandardMaterial({ color: 0x17171a, roughness: 0.92, metalness: 0.15, side: THREE.DoubleSide });
+        _capMat.name = 'torn_end';
+        _capMat.userData.noPaint = true; // (liveries leave it alone)
+    }
+    return _capMat;
+}
+const Q = 500; // welding grid for the edges: 2 mm
+// The caps of a segmented model (its sections all in place): [{ region, facing: [sections], geometry }], each
+// geometry in its section's own space, closing that section's rings toward the sections in `facing`. Rings smaller
+// than minSize m across are left (a seam, a rivet: nothing to see into).
+export function capGeometries(root, minSize = 0.25) {
+    const out = [];
+    const groups = root.children.filter(c => c.userData.region);
+    if (groups.length < 2) return out;
+    root.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), m = new THREE.Matrix4(), v = new THREE.Vector3();
+    const ids = new Map(), P = [];               // welded vertices (root space): key → id; positions
+    const first = new Map();                     // edge → the section of the first triangle on it (+1)
+    const edges = [];                            // edges between two sections: a, b, section 1, section 2, and the
+    const E = 7;                                 // unit normal of the skin there (the second triangle's)
+    let zmin = Infinity, zmax = -Infinity;
+    const vid = () => {
+        const key = (Math.round(v.x * Q) + 65536) * 17179869184 + (Math.round(v.y * Q) + 65536) * 131072 + (Math.round(v.z * Q) + 65536);
+        let id = ids.get(key);
+        if (id === undefined) { id = P.length / 3; ids.set(key, id); P.push(v.x, v.y, v.z); if (v.z < zmin) zmin = v.z; if (v.z > zmax) zmax = v.z; }
+        return id;
+    };
+    const tv = [0, 0, 0];
+    groups.forEach((grp, gi) => {
+        grp.traverse((o) => {
+            if (!o.isMesh || o.userData.cap || !o.geometry.attributes.position) return;
+            const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+            if (!mat || mat.transparent) return; // (glass has no thickness to close)
+            m.multiplyMatrices(inv, o.matrixWorld);
+            const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count;
+            for (let t = 0; t + 2 < n; t += 3) {
+                for (let k = 0; k < 3; k++) { v.fromBufferAttribute(pos, idx ? idx.getX(t + k) : t + k).applyMatrix4(m); tv[k] = vid(); }
+                for (let k = 0; k < 3; k++) {
+                    const a = tv[k], b = tv[(k + 1) % 3];
+                    if (a === b) continue;
+                    const key = a < b ? a * 2097152 + b : b * 2097152 + a;
+                    const f = first.get(key);
+                    if (f === undefined) first.set(key, gi + 1);
+                    else if (f > 0 && f !== gi + 1) {
+                        const p0 = tv[0] * 3, p1 = tv[1] * 3, p2 = tv[2] * 3;
+                        const ux = P[p1] - P[p0], uy = P[p1 + 1] - P[p0 + 1], uz = P[p1 + 2] - P[p0 + 2], wx = P[p2] - P[p0], wy = P[p2 + 1] - P[p0 + 1], wz = P[p2 + 2] - P[p0 + 2];
+                        const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, nl = Math.hypot(nx, ny, nz) || 1;
+                        edges.push(a, b, f - 1, gi, nx / nl, ny / nl, nz / nl);
+                        first.set(key, -1);
+                    }
+                }
+            }
+        });
+    });
+    // every section's own share of those edges (an edge between two sections is on both their rings)
+    const mine = groups.map(() => []);
+    for (let e = 0; e < edges.length; e += E) { mine[edges[e + 2]].push(e); mine[edges[e + 3]].push(e); }
+    // edges closer than this are one ring (a crack in the skin, a panel modelled apart from its neighbour)
+    const join = Math.min(0.3, Math.max(0.06, 0.008 * (zmax - zmin)));
+    const d2 = (a, b) => (P[a] - P[b]) ** 2 + (P[a + 1] - P[b + 1]) ** 2 + (P[a + 2] - P[b + 2]) ** 2;
+    groups.forEach((grp, gi) => {
+        const list = mine[gi];
+        if (!list.length) return;
+        // its vertices, joined into rings (union-find): through their edges, and across cracks
+        const local = new Map(), verts = [], par = [], ea = [], eb = [];
+        const li = (q) => { let i = local.get(q); if (i === undefined) { i = verts.length; local.set(q, i); verts.push(q * 3); par.push(i); } return i; };
+        const find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+        for (const e of list) { ea.push(li(edges[e])); eb.push(li(edges[e + 1])); }
+        for (let k = 0; k < ea.length; k++) par[find(ea[k])] = find(eb[k]);
+        const cells = new Map();
+        for (let i = 0; i < verts.length; i++) {
+            const q = verts[i], cx = Math.floor(P[q] / join), cy = Math.floor(P[q + 1] / join), cz = Math.floor(P[q + 2] / join);
+            for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+                const arr = cells.get((cx + dx) * 4194304 + (cy + dy) * 2048 + (cz + dz));
+                if (arr) for (const j of arr) if (d2(q, verts[j]) < join * join) par[find(i)] = find(j);
+            }
+            const key = cx * 4194304 + cy * 2048 + cz;
+            let arr = cells.get(key);
+            if (!arr) cells.set(key, arr = []);
+            arr.push(i);
+        }
+        const rings = new Map(); // ring → what its edges add up to
+        for (let k = 0; k < ea.length; k++) {
+            const r = find(ea[k]), a = verts[ea[k]], b = verts[eb[k]], e = list[k], len = Math.sqrt(d2(a, b));
+            let c = rings.get(r);
+            if (!c) rings.set(r, c = { x: 0, y: 0, z: 0, w: 0, nx: 0, ny: 0, nz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], edges: [], facing: 0 });
+            c.x += (P[a] + P[b]) / 2 * len; c.y += (P[a + 1] + P[b + 1]) / 2 * len; c.z += (P[a + 2] + P[b + 2]) / 2 * len; c.w += len;
+            c.nx += edges[e + 4] * len; c.ny += edges[e + 5] * len; c.nz += edges[e + 6] * len;
+            for (let i = 0; i < 3; i++) { c.lo[i] = Math.min(c.lo[i], P[a + i], P[b + i]); c.hi[i] = Math.max(c.hi[i], P[a + i], P[b + i]); }
+            c.edges.push(a, b);
+            c.facing |= 1 << (edges[e + 2] === gi ? edges[e + 3] : edges[e + 2]);
+        }
+        // the rings by the sections they face (a ring round a tail faces the centre and both wings)
+        const fans = new Map();
+        for (const c of rings.values()) {
+            if (c.edges.length < 6 || !(c.w > 0)) continue;
+            if (Math.hypot(c.hi[0] - c.lo[0], c.hi[1] - c.lo[1], c.hi[2] - c.lo[2]) < minSize) continue;
+            // a sheet with no inside (a fin modelled as one surface) is cut in a line, not a ring: the skin along it
+            // all faces one way, and there is nothing to close. Round a ring the faces look every way.
+            if (Math.hypot(c.nx, c.ny, c.nz) > 0.8 * c.w) continue;
+            let fan = fans.get(c.facing);
+            if (!fan) fans.set(c.facing, fan = []);
+            const cx = c.x / c.w, cy = c.y / c.w, cz = c.z / c.w;
+            for (let i = 0; i < c.edges.length; i += 2) {
+                const a = c.edges[i], b = c.edges[i + 1];
+                fan.push(cx, cy, cz, P[a], P[a + 1], P[a + 2], P[b], P[b + 1], P[b + 2]);
+            }
+        }
+        // (into the section's own space: its meshes sit about its pivot)
+        grp.updateMatrix();
+        m.copy(grp.matrix).invert();
+        for (const [bits, fan] of fans) {
+            const arr = new Float32Array(fan);
+            for (let i = 0; i < arr.length; i += 3) { v.set(arr[i], arr[i + 1], arr[i + 2]).applyMatrix4(m); arr[i] = v.x; arr[i + 1] = v.y; arr[i + 2] = v.z; }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+            geo.computeVertexNormals();
+            geo.computeBoundingSphere();
+            out.push({ region: grp.userData.region, facing: groups.filter((_, i) => bits & (1 << i)).map(g => g.userData.region), geometry: geo });
+        }
+    });
+    return out;
+}
+
+// Hang a model's caps on its sections (hidden): `list` from capGeometries of a model of the same type, or worked
+// out here. sections: the model (its section groups are its children) or { name: group }. Returns how many.
+export function addCaps(sections, list = null) {
+    const regions = sections.isObject3D ? Object.fromEntries(sections.children.filter(c => c.userData.region).map(c => [c.userData.region, c])) : sections;
+    if (!list) list = sections.isObject3D ? capGeometries(sections) : [];
+    let n = 0;
+    for (const c of list) {
+        const g = regions[c.region];
+        if (!g) continue;
+        const cap = new THREE.Mesh(c.geometry, capMaterial());
+        cap.name = 'cap';
+        cap.userData.cap = c.facing;
+        cap.castShadow = true; cap.receiveShadow = true;
+        cap.visible = false;
+        g.add(cap);
+        n++;
+    }
+    return n;
+}
+
+// a type's caps, kept for every jet of it (models.js works them out ahead of time on the type's own model)
+const capCache = new Map();
+export function prepareCaps(type, root) {
+    if (!capCache.has(type)) capCache.set(type, capGeometries(root));
+    return capCache.get(type);
+}
+
+// Show the caps that are in the open: all of a section that has left, and on the others the ones that faced it.
+// regions: { name: group } (aircraft.regions), lost: Set of the sections that have left
+export function showCaps(regions, lost) {
+    for (const r in regions) {
+        const g = regions[r];
+        if (!g) continue;
+        for (const c of g.children) {
+            const f = c.userData.cap;
+            if (f) c.visible = lost.has(r) || f.some(o => lost.has(o));
+        }
+    }
+}
+
 // ── Parachute ──
 // Striped gores with a seam down each suspension line and a darker band at the skirt
 function chuteTexture() {
@@ -249,8 +427,15 @@ export class Wreckage {
     detach(ac, region, strength = 1) {
         const g = ac.regions && ac.regions[region];
         if (!g || !g.parent) return null;
+        // its torn end, and the one it leaves on the airframe (the jet's caps are made at its first loss, while its
+        // sections are still together)
+        if (!ac.capsMade && ac.model) {
+            ac.capsMade = true;
+            try { addCaps(ac.regions, ac.type ? (ac.lostRegions.size ? capCache.get(ac.type) : prepareCaps(ac.type, ac.model)) : capGeometries(ac.model)); } catch (e) { console.warn('[damage] no caps for', ac.type, e); }
+        }
         this.game.scene.attach(g); // keeps world transform
         ac.lostRegions.add(region);
+        showCaps(ac.regions, ac.lostRegions);
         const outward = _v.copy(g.position).sub(ac.pos);
         if (outward.lengthSq() < 0.01) outward.set(rand(-1, 1), rand(-1, 1), rand(-1, 1));
         outward.normalize();
