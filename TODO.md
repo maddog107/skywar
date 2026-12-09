@@ -13,17 +13,29 @@ Live at https://maddog107.com/skywar/ (deploy: `tools/deploy.sh main`; target in
 - Redone town buildings: procedural facades, roofs, lots, night lighting (src/facades.js, src/towns.js).
 
 ## 0. In progress since 2026-12-09 (the owner: "continue now, do everything")
-Four agents, each in its own worktree under `.claude/worktrees/` on its own branch from main (d60a825); the lead merges
-each with `git merge --no-ff` into `skywar-2`, checks, pushes, fast-forwards main, deploys. If a session died mid-way:
+Agents work in their own worktrees under `.claude/worktrees/`, one branch each; the lead merges each with
+`git merge --no-ff` into `skywar-2`, checks, pushes, fast-forwards main, deploys. If a session died mid-way:
 `git worktree list` and `git log main..<branch>` show what each got done; unmerged branches are still worth merging.
-- **Clouds**: section 1 below (merges `clouds-wip`, verifies, fixes).
-- **Multiplayer gaps**: section 2's multiplayer line (X-100 out of rooms, no career XP for shooting down humans,
-  bridges and airbase buildings destructible and synced, partial damage for late joiners, ejecting); protocol 3.
-- **Bomb sight and missile camera**: section 2's CCIP line and section 3's missile-camera item.
-- **Aircraft looks** (asked for 2026-12-09): "depending on the angle, some of them are see through" (audit every
-  aircraft for holes / culled faces / wrongly transparent parts) and "make the flash of the muzzle of the guns on the
-  plane more realistic".
-Queued after those (not started): the flight model (section 3), dusk/dawn + fireball polish, towns polish (section 2).
+
+**NOT DEPLOYED YET (2026-12-09):** the web server stopped answering ssh / ping from this Mac after a network outage
+(the site itself is up). Everything below marked "merged" is on GitHub `main` but the website still runs 03c899c
+(protocol 2). When ssh works again: `tools/deploy.sh main` (relay.mjs changed: it restarts the relay), then both e2e
+runs against the website (see "How to check a change").
+
+- Merged: **multiplayer protocol 3** (ejecting with J J, bridges and airbase buildings destructible for everyone,
+  damage for late joiners, no X-100 in rooms, no career XP for shooting down humans).
+- Merged: **bomb sight** from the pylon (marker within 0.3 m of the impact) and the **missile camera hold** (an
+  autopilot flies the jet while K's camera is on; note on screen; M-CAM touch button).
+- Merged: **aircraft looks** (the owner, 2026-12-09: "depending on the angle, some of them are see through" and "make
+  the flash of the muzzle of the guns on the plane more realistic"): Typhoon, Rafale, A-10, MQ-9, 737 fixed, capped
+  ends on shot-off sections, `tools/aircraft/holes.mjs` measures it; the gun flash rebuilt (src/gunfx.js,
+  src/gunports.js). Left: the Rafale's far-side canopy bows are thin see-through strips from the side; the caps on
+  long-triangle wings (Rafale, C-130, U-2) are ragged; a 5 cm slit behind the U-2's lowered flaps; the F-16 and
+  Su-35 cockpit eye point sits about 1 m above the canopy (noticed, not touched); the Rafale and A-10 take no liveries.
+- Running: **clouds** (section 1 below: merges `clouds-wip`, verifies, fixes) and the **flight model** (section 3).
+- **Stopped twice by the model's safety filter, not built:** the weapon steered through its own camera (section 3's
+  missile-camera item 1). Do not retry without the owner asking.
+Queued (not started): dusk/dawn + fireball polish, towns polish (section 2).
 Offered to the owner, not asked for: a bot "player" that joins a multiplayer room flown by the game's AI.
 
 ## 1. Finish the clouds (next up)
@@ -53,9 +65,7 @@ Still to do before merging:
 - Then: push `skywar-2`, fast-forward and push `main`, `tools/deploy.sh main`, remove the worktree and `clouds-wip`.
 
 ## 2. Small fixes worth doing
-- **Bomb aiming (CCIP pipper)**: `predictBomb` in src/weapons.js starts from the old belly release point
-  (`ac.pos` 2.2 m down), but bombs now leave from a pylon station (src/pylons.js `releaseStore`): a few metres off.
-  Predict from the station the next bomb will use (a "peek" that doesn't release it).
+- (Done 2026-12-09: the bomb sight predicts from the pylon. Cluster bomblets still scatter round the marker.)
 - **Multiplayer**: (protocol 3 closed the X-100, career XP, bridges / airbase buildings, ejecting and late joiners'
   damage gaps.) Still: a bomb on a runway digs a pavement crater (bases.js) on the bomber's screen only; ejecting when
   shot down (single player's automatic ejection) isn't in multiplayer, only J J.
